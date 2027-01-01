@@ -38,6 +38,8 @@ sealed class SettingsForm : Form, IThemeAware
     readonly CheckBox chkUpd = new();
     readonly CheckBox chkAppend = new();
     readonly CheckBox chkNewCount = new();
+    readonly CheckBox chkPosition = new(), chkFolderView = new();
+    readonly TextBox archive1 = new(), archive2 = new();
     readonly ComboBox cmbTheme = new();
     readonly ComboBox cmbDensity = new();
     readonly ComboBox cmbLang = new();
@@ -136,6 +138,35 @@ sealed class SettingsForm : Form, IThemeAware
         chkNewCount.AutoSize = true;
         chkNewCount.Checked = s.ShowNewPhotoCount;
         Span(live, chkNewCount);
+
+        var resume = Section(content, Lang.Get("set.resume"));
+        chkPosition.Text = Lang.Get("set.position");
+        chkPosition.Checked = s.RememberPosition;
+        chkPosition.AutoSize = true;
+        Span(resume, chkPosition);
+        chkFolderView.Text = Lang.Get("set.folderView");
+        chkFolderView.Checked = s.FolderView;
+        chkFolderView.AutoSize = true;
+        Span(resume, chkFolderView);
+
+        var archives = Section(content, Lang.Get("archive.title"));
+        void Destination(TextBox box, string shortcut, string path)
+        {
+            box.Text = path;
+            box.Dock = DockStyle.Fill;
+            box.AccessibleName = Lang.Format("archive.folder", shortcut);
+            var browse = UiStyle.Button(Lang.Get("archive.browse"), (_, _) =>
+            {
+                using var picker = new FolderBrowserDialog { Description = box.AccessibleName, UseDescriptionForTitle = true };
+                if (Directory.Exists(box.Text)) picker.SelectedPath = box.Text;
+                if (picker.ShowDialog(this) == DialogResult.OK) box.Text = picker.SelectedPath;
+            });
+            Span(archives, UiStyle.Label(box.AccessibleName));
+            Span(archives, Row(box, browse));
+        }
+        Destination(archive1, "M", s.Archive1);
+        Destination(archive2, "Shift+M", s.Archive2);
+        Span(archives, UiStyle.Hint(Lang.Get("archive.hint"), ContentWidth));
 
         // ---------------- 2. data and cache
         var gData = Section(content, Lang.Get("set.group.data"));
@@ -527,6 +558,10 @@ sealed class SettingsForm : Form, IThemeAware
         s.BackgroundIndexing = chkBg.Checked;
         s.AppendNewPhotos = chkAppend.Checked;
         s.ShowNewPhotoCount = chkNewCount.Checked;
+        s.RememberPosition = chkPosition.Checked;
+        s.FolderView = chkFolderView.Checked;
+        s.Archive1 = archive1.Text.Trim().Trim('"');
+        s.Archive2 = archive2.Text.Trim().Trim('"');
         s.AutoUpdateCheck = chkUpd.Checked;
         s.IndexSubfolders = chkSub.Checked;
         s.RescanMinutes = (int)numRescan.Value;

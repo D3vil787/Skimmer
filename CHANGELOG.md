@@ -2,6 +2,13 @@
 
 ## Русский
 
+### 0.11.0
+
+- При возврате в папку восстанавливаются фотография и прокрутка. Отдельно можно включить запоминание сортировки и размера превью для каждой папки.
+- Ctrl+G — переход по времени из имени файла или по номеру. При прокрутке ползунком видны время и номер кадра. F3 — поиск по имени.
+- Удерживайте пробел в сетке для быстрого просмотра. Tab скрывает дерево папок, F11 разворачивает сетку. В просмотрщике Ctrl + колесо меняет масштаб под курсором.
+- Добавлены переименование, инверсия выделения, копирование, вырезание, вставка и копирование путей. В настройках можно назначить две папки архива для перемещения клавишами M и Shift+M.
+
 ### 0.10.0
 
 - Новые снимки доступны для листания в полноэкранном режиме. При обновлении сохраняются текущий кадр, масштаб и положение увеличенной фотографии.
@@ -92,6 +99,13 @@ Skimmer запоминает ширину дерева папок с учёто�
 Первый выпуск: дерево папок, сетка миниатюр, дисковый кэш и полноэкранный просмотр.
 
 ## English
+
+### 0.11.0
+
+- Resume the current photo and scroll position per folder. Optionally remember each folder's sort order and thumbnail size.
+- Ctrl+G jumps to a filename timestamp or photo number. Drag the scrollbar for the time and position. F3 searches names.
+- Hold Space in the grid for a quick preview. Tab hides the tree, F11 expands the grid, and Ctrl+wheel zooms at the pointer in the viewer.
+- Rename, invert selection, copy, cut, paste and copy paths. Assign two archive folders in Settings to move photos with M or Shift+M.
 
 ### 0.10.0
 

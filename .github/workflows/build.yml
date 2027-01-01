@@ -38,6 +38,8 @@ jobs:
           echo "Version: $VER"
 
       - name: Test cache, folder scans, grid, themes and translations
+        env:
+          SKIMMER_ISOLATED_CLIPBOARD: '1'
         shell: bash
         run: |
           mkdir -p logs

@@ -47,6 +47,8 @@ sealed class ThumbGrid : Control, IThemeAware
     int zoomAccum;           // Ctrl+wheel remainder, high-resolution wheels report fractions of a notch
 
     public event Action<int> ItemActivated;
+    public event Action<int> PreviewRequested;
+    readonly ToolTip scrollTip = new();
     public event Action SelectionChanged;
     public event Action<int, Point> ItemContext;
     public event Action<Point> BackgroundContext;   // right click on the empty part of the grid
@@ -62,6 +64,18 @@ sealed class ThumbGrid : Control, IThemeAware
         Font = UiTheme.Default;
 
         vsb = new VScrollBar { Dock = DockStyle.Right };
+        vsb.Scroll += (_, e) =>
+        {
+            if (e.Type != ScrollEventType.ThumbTrack || session == null || session.Files.Length == 0)
+            {
+                scrollTip.Hide(this);
+                return;
+            }
+            int i = Math.Clamp(session.FileIndex(e.NewValue / Math.Max(1, cellH) * cols), 0, session.Files.Length - 1);
+            int y = Math.Clamp(PointToClient(Cursor.Position).Y, 0, Math.Max(0, Height - 65));
+            scrollTip.Show($"{PhotoNavigation.Time(session.Files[i]):dd.MM.yyyy HH:mm:ss.fff}\n{i + 1:N0} / {session.Files.Length:N0}",
+                this, Math.Max(0, Width - vsb.Width - (int)(205 * Dpi)), y, 2000);
+        };
         vsb.ValueChanged += (s, e) =>
         {
             if (updatingScroll) return;
@@ -105,6 +119,42 @@ sealed class ThumbGrid : Control, IThemeAware
 
     public int SelectedCount => selection.Count;
     public bool Interacting => banding || vsb.Capture;
+
+    public GridPosition CapturePosition()
+    {
+        if (session == null || Count == 0 || cellH == 0) return null;
+        int first = Math.Min(Count - 1, scroll / cellH * cols);
+        bool visible = focus >= 0 && focus / cols * cellH < scroll + Height && (focus / cols + 1) * cellH > scroll;
+        int item = visible ? focus : first;
+        return new(focus >= 0 ? session.ItemName(focus) : null, session.ItemName(item),
+            (int)Math.Round((item / cols * cellH - scroll) / Dpi));
+    }
+
+    public void RestorePosition(GridPosition value, bool select = true)
+    {
+        if (value == null || Count == 0) return;
+        int Find(string name)
+        {
+            int folder = Array.FindIndex(session.Folders, d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (folder >= 0) return folder;
+            int file = GridPosition.Resolve(session.Files, name);
+            return file < 0 ? -1 : session.GridIndexOfFile(file);
+        }
+        int selected = Find(value.Focus), visible = value.Anchor == value.Focus ? selected : Find(value.Anchor);
+        if (select && selected >= 0) SelectIndex(selected, false);
+        if (visible >= 0)
+            SetScroll(visible / cols * cellH - Math.Clamp((int)Math.Round(value.Offset * Dpi), -cellH, Math.Max(0, Height - cellH)));
+        else if (selected >= 0) EnsureVisible(selected);
+    }
+
+    public void InvertSelection()
+    {
+        for (int i = 0; i < Count; i++)
+            if (!selection.Remove(i)) selection.Add(i);
+        if (selection.Count > 0 && !selection.Contains(focus)) focus = anchor = selection.Min();
+        Invalidate();
+        SelectionChanged?.Invoke();
+    }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int TileSize
@@ -908,6 +958,10 @@ sealed class ThumbGrid : Control, IThemeAware
                 SelectionChanged?.Invoke();
                 e.Handled = true;
                 return;
+            case Keys.Space when e.Modifiers == Keys.None:
+                e.SuppressKeyPress = true;
+                if (!session.IsFolder(cur)) PreviewRequested?.Invoke(session.FileIndex(cur));
+                return;
             default:
                 return;
         }
@@ -955,6 +1009,7 @@ sealed class ThumbGrid : Control, IThemeAware
         {
             pump.Stop();
             pump.Dispose();
+            scrollTip.Dispose();
             bandTimer.Stop();
             bandTimer.Dispose();
             ClearCache();
