@@ -30,7 +30,10 @@ sealed class ViewerForm : Form
     Bitmap preview;
     int previewIndex = -1;
 
-    bool zoom100;
+    double zoom; // 0 = fit; otherwise original-pixel scale
+    readonly bool quick;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int key);
     LoadedImage full;
     int fullIndex = -1;
     readonly SemaphoreSlim zoomGate = new(1);
@@ -49,8 +52,9 @@ sealed class ViewerForm : Form
     public event Action RefreshRequested;
     public int NewCount;
 
-    public ViewerForm(FolderSession session, int startIndex, Screen onScreen)
+    public ViewerForm(FolderSession session, int startIndex, Screen onScreen, bool quick = false)
     {
+        this.quick = quick;
         this.session = session;
         screen = onScreen.Bounds;
         index = Math.Clamp(startIndex, 0, session.Files.Length - 1);
@@ -70,6 +74,7 @@ sealed class ViewerForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (quick && GetAsyncKeyState((int)Keys.Space) >= 0) { Close(); return; }
         Activate();
         ShowImage(index, force: true);
     }
@@ -115,7 +120,7 @@ sealed class ViewerForm : Form
         index = current;
         if (preview != null) previewIndex = index;
         if (full != null) fullIndex = index;
-        if (renamed && zoom100 && full == null) LoadZoom();
+        if (renamed && zoom > 0 && full == null) LoadZoom();
         FillSlots();
         Invalidate();
     }
@@ -127,7 +132,8 @@ sealed class ViewerForm : Form
 
         if (!force) direction = i >= index ? 1 : -1;
         index = i;
-        zoom100 = false;
+        zoom = 0;
+        dragging = false;
         zoomRequest++;
         panX = panY = 0;
         DisposeFull();
@@ -251,6 +257,11 @@ sealed class ViewerForm : Form
         finally { FileOperation = false; }
         if (File.Exists(path)) return;   // cancelled or failed
 
+        AdvanceAfterRemoval();
+    }
+
+    void AdvanceAfterRemoval()
+    {
         removed.Add(index);
         RefreshRequested?.Invoke();
         if (cache.Remove(index, out var li)) li.Bmp.Dispose();
@@ -268,12 +279,45 @@ sealed class ViewerForm : Form
 
     void ToggleZoom()
     {
-        if (zoom100) { zoomRequest++; zoom100 = false; Invalidate(); return; }
-        zoom100 = true;
+        if (zoom == 1) { Fit(); return; }
+        zoom = 1;
         panX = panY = 0;
         Invalidate();
         if (fullIndex == index) return;
         LoadZoom();
+    }
+
+    void Fit()
+    {
+        zoomRequest++;
+        zoom = 0;
+        panX = panY = 0;
+        dragging = false;
+        Invalidate();
+    }
+
+    internal static int AnchorPan(int pan, double cursorFromCenter, double ratio, double scaledSize, int view)
+    {
+        int bound = Math.Max(0, (int)Math.Round((scaledSize - view) / 2));
+        return Math.Clamp((int)Math.Round(cursorFromCenter - (cursorFromCenter - pan) * ratio), -bound, bound);
+    }
+
+    void ZoomAt(Point point, int delta)
+    {
+        var picture = full ?? cache.GetValueOrDefault(index);
+        if (picture == null) return;
+        int w = ClientSize.Width, h = ClientSize.Height;
+        double fit = Math.Min(1, Math.Min((double)w / picture.OrigW, (double)h / picture.OrigH));
+        double old = zoom > 0 ? zoom : fit;
+        double target = Math.Min(8, old * Math.Pow(1.2, delta / 120.0));
+        if (target <= fit + 0.00001) { Fit(); return; }
+        if (old < 1 && target > 1 || old > 1 && target < 1) target = 1;
+        panX = AnchorPan(panX, point.X - w / 2.0, target / old, picture.OrigW * target, w);
+        panY = AnchorPan(panY, point.Y - h / 2.0, target / old, picture.OrigH * target, h);
+        bool start = zoom == 0 && full == null;
+        zoom = target;
+        if (start) LoadZoom();
+        Invalidate();
     }
 
     async void LoadZoom()
@@ -293,7 +337,7 @@ sealed class ViewerForm : Form
         DisposeFull();
         full = img;
         fullIndex = img != null ? index : -1;
-        if (img == null) zoom100 = false;
+        if (img == null) Fit();
         Invalidate();
     }
 
@@ -307,16 +351,18 @@ sealed class ViewerForm : Form
         int ow = 0, oh = 0;
         bool shown = false;
 
-        if (zoom100 && full != null && fullIndex == index)
+        var scaled = full ?? cache.GetValueOrDefault(index);
+        if (zoom > 0 && scaled != null)
         {
-            var bmp = full.Bmp;
-            ow = full.OrigW; oh = full.OrigH;
-            int maxX = Math.Max(0, (bmp.Width - ClientSize.Width) / 2);
-            int maxY = Math.Max(0, (bmp.Height - ClientSize.Height) / 2);
+            var bmp = scaled.Bmp;
+            ow = scaled.OrigW; oh = scaled.OrigH;
+            int width = Math.Max(1, (int)Math.Round(ow * zoom)), height = Math.Max(1, (int)Math.Round(oh * zoom));
+            int maxX = Math.Max(0, (width - ClientSize.Width) / 2);
+            int maxY = Math.Max(0, (height - ClientSize.Height) / 2);
             panX = Math.Clamp(panX, -maxX, maxX);
             panY = Math.Clamp(panY, -maxY, maxY);
-            g.InterpolationMode = InterpolationMode.NearestNeighbor;
-            g.DrawImage(bmp, (ClientSize.Width - bmp.Width) / 2 + panX, (ClientSize.Height - bmp.Height) / 2 + panY, bmp.Width, bmp.Height);
+            g.InterpolationMode = zoom >= 1 ? InterpolationMode.NearestNeighbor : InterpolationMode.Bilinear;
+            g.DrawImage(bmp, (ClientSize.Width - width) / 2 + panX, (ClientSize.Height - height) / 2 + panY, width, height);
             shown = true;
         }
         else if (cache.TryGetValue(index, out var li))
@@ -357,7 +403,7 @@ sealed class ViewerForm : Form
         int pos = index + 1 - removed.Count(r => r < index);
         int total = session.Files.Length - removed.Count;
         string text = $"{pos} / {total}   {f.Name}{dims}   {Fmt.Size(f.Size)}   {Fmt.Date(f.Modified)}";
-        if (zoom100) text += "   100%";
+        if (zoom > 0) text += $"   {zoom * 100:0}%";
         if (NewCount > 0) text += "   " + Lang.Format("status.new", NewCount);
 
         var font = UiTheme.Default;
@@ -373,6 +419,13 @@ sealed class ViewerForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (quick && keyData is not (Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Escape)) return true;
+        if (keyData is Keys.M or (Keys.Shift | Keys.M) or Keys.F2 or (Keys.Control | Keys.G)
+            or (Keys.Control | Keys.C) or (Keys.Control | Keys.X) or (Keys.Control | Keys.Shift | Keys.C))
+        {
+            if ((msg.LParam.ToInt64() & (1L << 30)) == 0 && !FileOperation) FileCommand(keyData);
+            return true;
+        }
         switch (keyData)
         {
             case Keys.Right: case Keys.Down: case Keys.PageDown: case Keys.Space:
@@ -399,9 +452,57 @@ sealed class ViewerForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    void FileCommand(Keys key)
+    {
+        FileOperation = true;
+        try
+        {
+            var file = session.Files[index];
+            switch (key)
+            {
+                case Keys.Control | Keys.G:
+                    var available = Enumerable.Range(0, session.Files.Length).Where(i => !removed.Contains(i)).ToArray();
+                    var files = removed.Count == 0 ? session.Files : available.Select(i => session.Files[i]).ToArray();
+                    int pos = PhotoNavigation.Jump(this, files, Array.IndexOf(available, index));
+                    if (pos >= 0) ShowImage(available[pos]);
+                    break;
+                case Keys.Control | Keys.Shift | Keys.C: Clipboard.SetText(file.FullPath); break;
+                case Keys.Control | Keys.C:
+                case Keys.Control | Keys.X: ShellOps.ToClipboard([file.FullPath], key == (Keys.Control | Keys.X)); break;
+                case Keys.F2:
+                    if (ShellOps.Rename(this, file)) RefreshRequested?.Invoke();
+                    break;
+                default:
+                    if (ShellOps.Archive(this, [file], key.HasFlag(Keys.Shift)) && !File.Exists(file.FullPath))
+                        AdvanceAfterRemoval();
+                    else RefreshRequested?.Invoke();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            RefreshRequested?.Invoke();
+            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { FileOperation = false; }
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (quick && e.KeyCode == Keys.Space) Close();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (quick && !closing && IsHandleCreated) BeginInvoke(() => { if (!closing) Close(); });
+    }
+
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if ((ModifierKeys & Keys.Control) != 0) { ZoomAt(e.Location, e.Delta); return; }
         if (e.Delta > 0) Go(index, -1);
         else if (e.Delta < 0) Go(index, 1);
     }
@@ -417,7 +518,7 @@ sealed class ViewerForm : Form
     {
         base.OnMouseUp(e);
         dragging = false;
-        if (e.Button != MouseButtons.Right) return;
+        if (quick || e.Button != MouseButtons.Right) return;
         ShowShellMenu(PointToScreen(e.Location));
     }
 
@@ -448,7 +549,7 @@ sealed class ViewerForm : Form
     {
         base.OnMouseDown(e);
         if (e.Button == MouseButtons.Middle) { ToggleZoom(); return; }
-        if (e.Button == MouseButtons.Left && zoom100)
+        if (e.Button == MouseButtons.Left && zoom > 0)
         {
             dragging = true;
             dragStart = e.Location;

@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Skimmer;
 
-sealed class MainForm : Form, IThemeAware
+sealed partial class MainForm : Form, IThemeAware
 {
     const string DummyTag = "\0dummy";
 
@@ -13,6 +13,9 @@ sealed class MainForm : Form, IThemeAware
     readonly SplitContainer split = new();
     readonly TreeView tree = new();
     readonly ThumbGrid grid = new();
+    readonly FolderHistory history = new();
+    Panel toolbar;
+    bool applyingView, descending;
     readonly BreadcrumbBar addr = new();
     readonly ComboBox cmbSort = new();
     readonly TrackBar trk = new();
@@ -127,6 +130,7 @@ sealed class MainForm : Form, IThemeAware
     {
         // ---- toolbar: 42 px, icon buttons 36 x 30 (brand book: "Панель инструментов")
         var bar = UiStyle.Role(new Panel { Dock = DockStyle.Top, Height = 42 }, UiRole.Toolbar);
+        toolbar = bar;
         var tl = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -164,15 +168,17 @@ sealed class MainForm : Form, IThemeAware
         cmbSort.SelectedIndex = Math.Clamp(s.SortMode, 0, 2);
         cmbSort.SelectedIndexChanged += (_, _) =>
         {
-            AppSettings.Current.SortMode = cmbSort.SelectedIndex;
+            if (applyingView) return;
+            if (!s.FolderView) s.SortMode = cmbSort.SelectedIndex;
             Reload();
         };
 
-        btnDesc = UiStyle.IconButton(s.SortDescending ? "▼" : "▲", Lang.Get("tip.desc"), tips, (_, _) =>
+        descending = s.SortDescending;
+        btnDesc = UiStyle.IconButton(descending ? "▼" : "▲", Lang.Get("tip.desc"), tips, (_, _) =>
         {
-            var st = AppSettings.Current;
-            st.SortDescending = !st.SortDescending;
-            btnDesc.Text = st.SortDescending ? "▼" : "▲";
+            descending = !descending;
+            if (!s.FolderView) s.SortDescending = descending;
+            btnDesc.Text = descending ? "▼" : "▲";
             Reload();
         });
 
@@ -190,7 +196,7 @@ sealed class MainForm : Form, IThemeAware
         trk.ValueChanged += (_, _) =>
         {
             grid.TileSize = trk.Value;
-            AppSettings.Current.TileSize = trk.Value;
+            if (!applyingView && !s.FolderView) s.TileSize = trk.Value;
         };
 
         chkNames.Text = Lang.Get("chk.names");
@@ -268,6 +274,7 @@ sealed class MainForm : Form, IThemeAware
         grid.DragEnter += OnDragEnterFiles;
         grid.DragDrop += OnDropFiles;
         grid.ItemActivated += OnItemActivated;
+        grid.PreviewRequested += i => OpenViewer(i, true);
         grid.SelectionChanged += OnSelectionChanged;
         grid.ItemContext += ShowItemMenu;
         grid.BackgroundContext += ShowBackgroundMenu;
@@ -505,6 +512,7 @@ sealed class MainForm : Form, IThemeAware
             back.Add(currentPath);
             fwd.Clear();
         }
+        RememberFolder();
         var keepNew = session != null && string.Equals(currentPath, path, StringComparison.OrdinalIgnoreCase)
             ? arrivals.Select(i => session.Files[i].Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         arrivals.Clear();
@@ -540,8 +548,9 @@ sealed class MainForm : Form, IThemeAware
         stCount.Text = "";
 
         var st = AppSettings.Current;
-        int mode = st.SortMode;
-        bool desc = st.SortDescending;
+        ApplyView(st.FolderView ? history.View(path) ?? ViewOptions.Global(st) : ViewOptions.Global(st));
+        int mode = cmbSort.SelectedIndex;
+        bool desc = descending;
 
         FolderSession ns;
         try
@@ -582,6 +591,7 @@ sealed class MainForm : Form, IThemeAware
                 if (string.Equals(ns.ItemName(g), selectName, StringComparison.OrdinalIgnoreCase)) { sel = g; break; }
         if (sel < 0 && selectGrid >= 0 && ns.ItemCount > 0) sel = Math.Min(selectGrid, ns.ItemCount - 1);
         if (sel >= 0) grid.SelectIndex(sel);
+        else if (st.RememberPosition && pendingOpenFile == null) grid.RestorePosition(history.Position(path));
 
         if (pendingOpenFile != null)
         {
@@ -640,11 +650,11 @@ sealed class MainForm : Form, IThemeAware
         else OpenViewer(s.FileIndex(g));
     }
 
-    void OpenViewer(int fileIndex)
+    void OpenViewer(int fileIndex, bool quick = false)
     {
         var s = session;
         if (s == null || s.Files.Length == 0) return;
-        using var v = new ViewerForm(s, fileIndex, Screen.FromControl(this));
+        using var v = new ViewerForm(s, fileIndex, Screen.FromControl(this), quick);
         viewer = v;
         v.NewCount = arrivals.Count;
         v.RefreshRequested += RequestRescan;
@@ -659,7 +669,7 @@ sealed class MainForm : Form, IThemeAware
 
         s = session;
         if (s == null) return;
-        if (v.CurrentIndex < s.Files.Length) grid.SelectIndex(s.GridIndexOfFile(v.CurrentIndex));
+        if (!quick && v.CurrentIndex < s.Files.Length) grid.SelectIndex(s.GridIndexOfFile(v.CurrentIndex));
         grid.Focus();
         if (v.AnyDeleted && v.CurrentIndex < s.Files.Length)
         {
@@ -925,8 +935,8 @@ sealed class MainForm : Form, IThemeAware
         int revision = fileRevision;
         var st = AppSettings.Current;
         bool append = st.AppendNewPhotos, count = st.ShowNewPhotoCount;
-        int mode = st.SortMode;
-        bool desc = st.SortDescending;
+        int mode = cmbSort.SelectedIndex;
+        bool desc = descending;
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         FolderSession ns = null;
@@ -999,6 +1009,8 @@ sealed class MainForm : Form, IThemeAware
 
     void ShowSettings()
     {
+        RememberFolder();
+        bool localView = AppSettings.Current.FolderView;
         bool append = AppSettings.Current.AppendNewPhotos;
         bool count = AppSettings.Current.ShowNewPhotoCount;
         cacheCleared = false;
@@ -1008,6 +1020,8 @@ sealed class MainForm : Form, IThemeAware
         if (result == DialogResult.OK)
         {
             var options = AppSettings.Current;
+            history.ClearDisabled(options);
+            if (localView && !options.FolderView) cacheCleared = true;
             if (count != options.ShowNewPhotoCount)
             {
                 arrivals.Clear();
@@ -1059,7 +1073,11 @@ sealed class MainForm : Form, IThemeAware
         pendingUpdate = info;
         stUpdate.Text = Lang.Format("upd.available", info.VersionText);
         stUpdate.Visible = true;
-        if (manual || !state.IsSuppressed(info.Tag)) banner.ShowFor(info);
+        if (manual || !state.IsSuppressed(info.Tag))
+        {
+            banner.ShowFor(info);
+            if (fullGrid) { previousBanner = true; banner.Visible = false; }
+        }
     }
 
     void ShowUpdateDialog(UpdateInfo info)
@@ -1157,6 +1175,7 @@ sealed class MainForm : Form, IThemeAware
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (!addr.Editing && HandleBrowserKey(keyData, (msg.LParam.ToInt64() & (1L << 30)) != 0)) return true;
         switch (keyData)
         {
             case Keys.F5: Reload(); return true;
@@ -1225,6 +1244,9 @@ sealed class MainForm : Form, IThemeAware
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
+        if (e.Cancel) return;
+        if (fullGrid) ToggleFullGrid();
+        RememberFolder();
         var s = AppSettings.Current;
         s.Maximized = WindowState == FormWindowState.Maximized;
         var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;

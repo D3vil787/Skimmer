@@ -6,5 +6,6 @@ dist/
 *.user
 SkimmerCache/
 Skimmer.settings.json
+Skimmer.positions.json
 Skimmer.log
 /release-notes.txt

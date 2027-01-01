@@ -41,10 +41,26 @@ New photos become available while viewing full-screen without changing the curre
 
 Supported formats: JPEG, PNG, BMP, GIF, TIFF, ICO, JPEG XR and – if the corresponding Windows codecs are installed – WebP and HEIC.
 
+## Resume and archive
+
+`Skimmer.positions.json` remembers the selected and visible item names and scroll offset per folder. If the photo is gone, Skimmer looks for the next filename or the last remaining file. **Settings → Reopening folders** lets you disable resume or separately enable per-folder sort and thumbnail size (off by default).
+
+`Ctrl+G` and the scrollbar tooltip use the timestamp in names such as `Camera_01_20270101143015987_EVENT.jpg` (14:30:15.987 on January 1, 2027), falling back to file modification time. Jump selects the earliest photo at or after the requested second regardless of sort order.
+
+Choose one or two destinations in **Settings → Move to archive**. `M` and `Shift+M` **immediately move** the selected photos or the current frame. The viewer advances to a neighbour. Leave a field empty to disable its shortcut. Windows handles name conflicts.
+
 ## Keys
 
 | Where | Key | Action |
 |---|---|---|
+| Grid | hold `Space` | quick preview, use arrows to browse and release to return to the original selection |
+| Grid | `Tab` / `F11` / `Esc` | toggle tree / toggle full-screen grid / leave full-screen grid |
+| Grid | `F3` / `Ctrl+I` | find by name / invert selection |
+| Grid | `Ctrl+V` | paste files into the current folder |
+| Grid and viewer | `Ctrl+G` / `F2` | jump by time or number / rename one photo |
+| Grid and viewer | `Ctrl+C` / `Ctrl+X` / `Ctrl+Shift+C` | copy / cut / copy paths |
+| Grid and viewer | `M` / `Shift+M` | move photos to the first / second archive |
+| Viewer | `Ctrl` + wheel | zoom at the pointer up to 800% |
 | Grid | arrows, `PgUp`/`PgDn`, `Home`/`End` | move selection |
 | Grid | Ctrl + wheel | zoom thumbnails |
 | Grid | `Enter`, double click | open photo / open folder |

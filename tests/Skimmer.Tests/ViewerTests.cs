@@ -8,7 +8,61 @@ namespace Skimmer.Tests;
 public class ViewerTests
 {
     [Fact]
+    public Task ClipboardTransferOnIsolatedRunner() => RunSta(() =>
+    {
+        // Do not overwrite a developer's desktop clipboard.
+        if (Environment.GetEnvironmentVariable("SKIMMER_ISOLATED_CLIPBOARD") != "1") return;
+        var dir = Directory.CreateTempSubdirectory("SkimmerClipboard-");
+        try
+        {
+            var source = Path.Combine(dir.FullName, "sample.jpg");
+            var copy = dir.CreateSubdirectory("copy").FullName;
+            var cut = dir.CreateSubdirectory("cut").FullName;
+            File.WriteAllText(source, "temporary photo");
+            ShellOps.ToClipboard([source], false);
+            Assert.True(ShellOps.Paste(null, copy));
+            Assert.True(File.Exists(source));
+            Assert.True(File.Exists(Path.Combine(copy, "sample.jpg")));
+            ShellOps.ToClipboard([source], true);
+            Assert.True(ShellOps.Paste(null, cut));
+            Assert.False(File.Exists(source));
+            Assert.True(File.Exists(Path.Combine(cut, "sample.jpg")));
+        }
+        finally
+        {
+            Clipboard.Clear();
+            dir.Delete(true);
+        }
+    });
+
+    [Fact]
     public Task ZoomFollowsLatestFrameAndReleasesBitmapOnClose() => RunSta(CheckZoom);
+
+    [Fact]
+    public Task ShellTransfersOnlySelectedTemporaryFiles() => RunSta(() =>
+    {
+        var root = Directory.CreateTempSubdirectory("SkimmerTransfer-");
+        try
+        {
+            var first = root.CreateSubdirectory("first").FullName;
+            var second = root.CreateSubdirectory("second").FullName;
+            var one = Path.Combine(root.FullName, "1.jpg");
+            var two = Path.Combine(root.FullName, "2.jpg");
+            File.WriteAllText(one, "one");
+            File.WriteAllText(two, "two");
+            Assert.Throws<IOException>(() => ShellOps.Transfer(null, [one], root.FullName, true));
+            Assert.Throws<IOException>(() => ShellOps.Transfer(null, [one], Path.Combine(root.FullName, "missing"), true));
+            Assert.True(ShellOps.Transfer(null, [one], first, false));
+            Assert.True(File.Exists(one));
+            Assert.Equal("one", File.ReadAllText(Path.Combine(first, "1.jpg")));
+            Assert.True(ShellOps.Transfer(null, [one, two], second, true));
+            Assert.False(File.Exists(one));
+            Assert.False(File.Exists(two));
+            Assert.Equal("one", File.ReadAllText(Path.Combine(second, "1.jpg")));
+            Assert.Equal("two", File.ReadAllText(Path.Combine(second, "2.jpg")));
+        }
+        finally { root.Delete(true); }
+    });
 
     [Fact]
     public Task LiveGridKeepsOnlyPreviouslySelectedPhotos() => RunSta(() =>
@@ -23,6 +77,15 @@ public class ViewerTests
             sessions.Add(initial);
             using var grid = new ThumbGrid { Size = new Size(800, 600) };
             grid.SetSession(initial);
+            grid.SelectIndex(90);
+            var position = grid.CapturePosition();
+            grid.SetSession(initial);
+            grid.RestorePosition(position);
+            Assert.Equal(90, grid.FocusedIndex);
+            Assert.Equal(position, grid.CapturePosition());
+            grid.InvertSelection();
+            Assert.Equal(149, grid.SelectedCount);
+            Assert.DoesNotContain(90, grid.SelectedIndices);
             grid.SelectAll();
             for (int i = 0; i < 500; i++)
                 File.WriteAllText(Path.Combine(root.FullName, $"A{i}.jpg"), "test");

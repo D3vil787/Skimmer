@@ -22,6 +22,10 @@ sealed class AppSettings
     public bool ShowOverlay { get; set; } = true;   // info bar in full-screen viewer
     public bool AppendNewPhotos { get; set; }
     public bool ShowNewPhotoCount { get; set; }
+    public bool RememberPosition { get; set; } = true;
+    public bool FolderView { get; set; }
+    public string Archive1 { get; set; } = "";
+    public string Archive2 { get; set; } = "";
     public string Language { get; set; } = "auto";  // auto | ru | en
     /// <summary>Theme of Skimmer 0.4 - 0.5 (dark | light | system). Only read once to fill theme-settings.json.</summary>
     public string Theme { get; set; } = "";
