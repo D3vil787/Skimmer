@@ -18,9 +18,9 @@ sealed class ViewerForm : Form
     const int PrefetchAhead = 3;
     const int PrefetchBehind = 1;
 
-    readonly FolderSession session;
-    readonly Dictionary<int, LoadedImage> cache = new();
-    readonly HashSet<int> loading = new();
+    FolderSession session;
+    Dictionary<int, LoadedImage> cache = new();
+    readonly Dictionary<FileEntry, int> loading = new();
     readonly HashSet<int> failed = new();
     readonly HashSet<int> removed = new();   // deleted while the viewer was open
     readonly Rectangle screen;
@@ -45,6 +45,9 @@ sealed class ViewerForm : Form
 
     public int CurrentIndex => index;
     public bool AnyDeleted => removed.Count > 0;
+    public bool FileOperation { get; private set; }
+    public event Action RefreshRequested;
+    public int NewCount;
 
     public ViewerForm(FolderSession session, int startIndex, Screen onScreen)
     {
@@ -73,12 +76,56 @@ sealed class ViewerForm : Form
 
     // ------------------------------------------------------------ navigation
 
+    public void SwapSession(FolderSession next, FolderChanges changes)
+    {
+        if (closing) return;
+        var previous = session;
+        int current = changes.Map(index);
+        int Valid(int old)
+        {
+            int j = changes.Map(old);
+            return j >= 0 && !removed.Contains(old) && previous.Files[old].SameVersion(next.Files[j]) ? j : -1;
+        }
+
+        var retained = new Dictionary<int, LoadedImage>();
+        foreach (var (old, image) in cache)
+        {
+            int j = Valid(old);
+            if (j >= 0) retained[j] = image;
+            else image.Bmp.Dispose();
+        }
+        cache = retained;
+        foreach (var (file, old) in loading.ToArray())
+        {
+            int j = Valid(old);
+            loading[file] = j >= 0 && file.FullPath == next.Files[j].FullPath ? j : -1;
+        }
+        bool unchanged = Valid(index) >= 0;
+        bool renamed = current >= 0 && previous.Files[index].FullPath != next.Files[current].FullPath;
+        session = next;
+        failed.Clear();
+        removed.Clear();
+        if (next.Files.Length == 0) { closing = true; Close(); return; }
+        if (!unchanged)
+        {
+            ShowImage(current >= 0 ? current : changes.Neighbour(index, next.Files.Length), force: true);
+            return;
+        }
+
+        index = current;
+        if (preview != null) previewIndex = index;
+        if (full != null) fullIndex = index;
+        if (renamed && zoom100 && full == null) LoadZoom();
+        FillSlots();
+        Invalidate();
+    }
+
     void ShowImage(int i, bool force = false)
     {
         i = Math.Clamp(i, 0, session.Files.Length - 1);
         if (i == index && !force) return;
 
-        direction = i >= index ? 1 : -1;
+        if (!force) direction = i >= index ? 1 : -1;
         index = i;
         zoom100 = false;
         zoomRequest++;
@@ -102,7 +149,7 @@ sealed class ViewerForm : Form
     {
         if (closing) return;
         if (loading.Count < 3) RequestLoad(index);
-        int limit = loading.Contains(index) ? 3 : 2;
+        int limit = loading.ContainsValue(index) ? 3 : 2;
         for (int k = 1; k <= PrefetchAhead && loading.Count < limit; k++)
             RequestLoad(index + direction * k);
         for (int k = 1; k <= PrefetchBehind && loading.Count < limit; k++)
@@ -112,21 +159,23 @@ sealed class ViewerForm : Form
     async void RequestLoad(int i)
     {
         if (i < 0 || i >= session.Files.Length) return;
-        if (cache.ContainsKey(i) || loading.Contains(i) || failed.Contains(i) || removed.Contains(i)) return;
-        loading.Add(i);
-        string path = session.Files[i].FullPath;
+        if (cache.ContainsKey(i) || loading.ContainsValue(i) || failed.Contains(i) || removed.Contains(i)) return;
+        var file = session.Files[i];
+        if (!loading.TryAdd(file, i)) return;
+        string path = file.FullPath;
         int w = screen.Width, h = screen.Height;
 
         LoadedImage img = null;
         try { img = await Task.Run(() => ImageLoader.LoadFull(path, w, h)); }
         catch { }
-        OnLoaded(i, img);
+        loading.Remove(file, out int destination);
+        if (destination < 0) img?.Bmp.Dispose();
+        else OnLoaded(destination, img);
         FillSlots();
     }
 
     void OnLoaded(int i, LoadedImage img)
     {
-        loading.Remove(i);
         if (closing || removed.Contains(i)) { img?.Bmp.Dispose(); return; }
 
         if (img == null)
@@ -186,11 +235,24 @@ sealed class ViewerForm : Form
 
     void DeleteCurrent(bool permanent)
     {
-        string path = session.Files[index].FullPath;
-        if (!ShellOps.Delete(this, new[] { path }, permanent)) return;
+        var file = session.Files[index];
+        string path = file.FullPath;
+        FileOperation = true;
+        try
+        {
+            if (!ShellOps.Delete(this, new[] { path }, permanent, () =>
+            {
+                if (file.MatchesDisk()) return true;
+                MessageBox.Show(this, Lang.Get("viewer.changed"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                RefreshRequested?.Invoke();
+                return false;
+            })) return;
+        }
+        finally { FileOperation = false; }
         if (File.Exists(path)) return;   // cancelled or failed
 
         removed.Add(index);
+        RefreshRequested?.Invoke();
         if (cache.Remove(index, out var li)) li.Bmp.Dispose();
         DisposePreview();
         DisposeFull();
@@ -204,17 +266,20 @@ sealed class ViewerForm : Form
 
     // ------------------------------------------------------------ zoom 100%
 
-    async void ToggleZoom()
+    void ToggleZoom()
     {
-        int request = ++zoomRequest;
-        if (zoom100) { zoom100 = false; Invalidate(); return; }
+        if (zoom100) { zoomRequest++; zoom100 = false; Invalidate(); return; }
         zoom100 = true;
         panX = panY = 0;
         Invalidate();
         if (fullIndex == index) return;
+        LoadZoom();
+    }
 
-        int i = index;
-        string path = session.Files[i].FullPath;
+    async void LoadZoom()
+    {
+        int request = ++zoomRequest;
+        string path = session.Files[index].FullPath;
         LoadedImage img = null;
         await zoomGate.WaitAsync();
         try
@@ -227,7 +292,7 @@ sealed class ViewerForm : Form
         if (closing || request != zoomRequest) { img?.Bmp.Dispose(); return; }
         DisposeFull();
         full = img;
-        fullIndex = img != null ? i : -1;
+        fullIndex = img != null ? index : -1;
         if (img == null) zoom100 = false;
         Invalidate();
     }
@@ -293,6 +358,7 @@ sealed class ViewerForm : Form
         int total = session.Files.Length - removed.Count;
         string text = $"{pos} / {total}   {f.Name}{dims}   {Fmt.Size(f.Size)}   {Fmt.Date(f.Modified)}";
         if (zoom100) text += "   100%";
+        if (NewCount > 0) text += "   " + Lang.Format("status.new", NewCount);
 
         var font = UiTheme.Default;
         var size = TextRenderer.MeasureText(g, text, font);
@@ -364,17 +430,12 @@ sealed class ViewerForm : Form
             new(Lang.Get("viewer.close"), Close, Bold: true),
             new(Lang.Get("ctx.copypath"), () => { try { Clipboard.SetText(path); } catch { } }),
         };
-        ShellContextMenu.Show(this, new[] { path }, screen, own);
-
-        // the file may have been deleted or renamed from the menu
-        if (!File.Exists(path))
-        {
-            removed.Add(index);
-            if (cache.Remove(index, out var li)) li.Bmp.Dispose();
-            int j = Step(index, 1);
-            if (j < 0) j = Step(index, -1);
-            if (j < 0) Close(); else ShowImage(j);
-        }
+        FileOperation = true;
+        try { ShellContextMenu.Show(this, new[] { path }, screen, own); }
+        finally { FileOperation = false; }
+        // A rename and a deletion both remove the original path. Let the
+        // watcher resolve the operation before deciding whether to move.
+        if (!closing && !File.Exists(path)) RefreshRequested?.Invoke();
     }
 
     protected override void WndProc(ref Message m)

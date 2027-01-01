@@ -36,6 +36,8 @@ sealed class SettingsForm : Form, IThemeAware
     readonly NumericUpDown numSize = new();
     readonly Label lblUsed = new();
     readonly CheckBox chkUpd = new();
+    readonly CheckBox chkAppend = new();
+    readonly CheckBox chkNewCount = new();
     readonly ComboBox cmbTheme = new();
     readonly ComboBox cmbDensity = new();
     readonly ComboBox cmbLang = new();
@@ -123,6 +125,17 @@ sealed class SettingsForm : Form, IThemeAware
         Span(gIdx, chkSub);
         Field(gIdx, Lang.Get("set.rescan"), Num(numRescan, 1, 24 * 60, s.RescanMinutes));
         Span(gIdx, UiStyle.Hint(Lang.Get("set.bg.hint"), ContentWidth));
+
+        var live = Section(content, Lang.Get("set.live"));
+        chkAppend.Text = Lang.Get("set.live.append");
+        chkAppend.AutoSize = true;
+        chkAppend.Checked = s.AppendNewPhotos;
+        Span(live, chkAppend);
+        Span(live, UiStyle.Hint(Lang.Get("set.live.hint"), ContentWidth));
+        chkNewCount.Text = Lang.Get("set.live.count");
+        chkNewCount.AutoSize = true;
+        chkNewCount.Checked = s.ShowNewPhotoCount;
+        Span(live, chkNewCount);
 
         // ---------------- 2. data and cache
         var gData = Section(content, Lang.Get("set.group.data"));
@@ -512,6 +525,8 @@ sealed class SettingsForm : Form, IThemeAware
     {
         var s = AppSettings.Current;
         s.BackgroundIndexing = chkBg.Checked;
+        s.AppendNewPhotos = chkAppend.Checked;
+        s.ShowNewPhotoCount = chkNewCount.Checked;
         s.AutoUpdateCheck = chkUpd.Checked;
         s.IndexSubfolders = chkSub.Checked;
         s.RescanMinutes = (int)numRescan.Value;

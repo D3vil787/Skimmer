@@ -16,7 +16,12 @@ Skimmer looks like a classic file manager: folder tree on the left, thumbnails o
 While a folder is open it quietly builds thumbnails for *every* file in it, stores them in a
 compact on-disk cache and reuses the previews on subsequent visits. [Benchmarks for up to 50,000 pictures](tests/Skimmer.Bench/README.md).
 
-Full-screen viewing prioritizes the current photo. Background indexing and grid updates resume when you close the viewer.
+New photos become available while viewing full-screen without changing the current frame. Background indexing resumes when you close the viewer.
+
+**Settings → Open folder updates** has two independent options, both off by default:
+
+- **Append new photos to the end of the list** keeps existing items in place and sorts each new batch separately. `F5`, changing the sort order or reopening the folder sorts the entire list.
+- **Show new photo count** displays arrivals in the status bar and `I` overlay. Click the counter in the grid or change folders to reset it.
 
 ## Features
 
