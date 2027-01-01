@@ -11,7 +11,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Skimmer</AssemblyName>
     <RootNamespace>Skimmer</RootNamespace>
-    <Version>0.8.1</Version>
+    <Version>0.9.0</Version>
     <Product>Skimmer</Product>
     <Description>Fast portable photo browser</Description>
     <ApplicationIcon>Skimmer.ico</ApplicationIcon>
@@ -22,6 +22,7 @@
     <!-- Interface texts (brand book: "Тексты интерфейса хранятся в файлах локализации") -->
     <EmbeddedResource Include="assets/Languages/*.json" LogicalName="Skimmer.Languages.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Skimmer.Tests" />
+    <InternalsVisibleTo Include="Skimmer.Bench" />
     <!-- the test project lives in tests/ and is built separately -->
     <Compile Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />

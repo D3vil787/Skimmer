@@ -7,3 +7,4 @@ dist/
 SkimmerCache/
 Skimmer.settings.json
 Skimmer.log
+/release-notes.txt

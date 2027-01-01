@@ -149,9 +149,7 @@ sealed class ThumbGrid : Control, IThemeAware
         SelectionChanged?.Invoke();
     }
 
-    static string Key(FolderSession s, int g) => (s.IsFolder(g) ? "D|" : "F|") + s.ItemName(g);
-
-    /// <summary>Same file and unchanged on disk, so its thumbnail (or "cannot decode" mark) is still valid.</summary>
+    /// <summary>Same file and unchanged on disk, so its thumbnail is still valid.</summary>
     static bool SameContent(FolderSession a, int ga, FolderSession b, int gb)
     {
         if (a.IsFolder(ga) || b.IsFolder(gb)) return a.IsFolder(ga) && b.IsFolder(gb);
@@ -175,11 +173,12 @@ sealed class ThumbGrid : Control, IThemeAware
             return;
         }
 
-        var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (int g = 0; g < ns.ItemCount; g++) index[Key(ns, g)] = g;
+        var index = new Dictionary<string, int>(ns.ItemCount, StringComparer.OrdinalIgnoreCase);
+        for (int g = 0; g < ns.ItemCount; g++) index[ns.ItemName(g)] = g;
 
         int Map(int gOld) =>
-            gOld >= 0 && gOld < old.ItemCount && index.TryGetValue(Key(old, gOld), out var g) ? g : -1;
+            gOld >= 0 && gOld < old.ItemCount && index.TryGetValue(old.ItemName(gOld), out var g)
+            && old.IsFolder(gOld) == ns.IsFolder(g) ? g : -1;
 
         // thumbnails
         var items = lruList.ToList();

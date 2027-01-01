@@ -14,7 +14,9 @@ One `.exe`, no installer, no database server, no bloat.
 
 Skimmer looks like a classic file manager: folder tree on the left, thumbnails on the right.
 While a folder is open it quietly builds thumbnails for *every* file in it, stores them in a
-compact on-disk cache, and the next time you open that folder everything appears instantly.
+compact on-disk cache and reuses the previews on subsequent visits. [Benchmarks for up to 50,000 pictures](tests/Skimmer.Bench/README.md).
+
+Full-screen viewing prioritizes the current photo. Background indexing and grid updates resume when you close the viewer.
 
 ## Features
 

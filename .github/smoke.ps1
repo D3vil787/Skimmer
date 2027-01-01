@@ -36,10 +36,20 @@ try {
         }
         $ready = $data | Where-Object Length -gt 0
     } until (($ready -and $proc.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -gt $deadline)
-    if (!$ready -or !$proc.CloseMainWindow() -or !$proc.WaitForExit(10000) -or $proc.ExitCode -ne 0) {
+    if (!$ready) { throw 'Missing initial thumbnail' }
+    $before = $ready.Length
+    Copy-Item "$photos/test.png" "$photos/next.png"
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 250
+        $ready.Refresh()
+        if ($proc.HasExited) { throw 'Unexpected exit during live update' }
+    } until ($ready.Length -gt $before -or [DateTime]::UtcNow -gt $deadline)
+    if ($ready.Length -le $before) { throw 'No thumbnail after adding a photo to the open folder' }
+    if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(10000) -or $proc.ExitCode -ne 0) {
         throw 'Standalone startup, thumbnail generation or shutdown failed'
     }
-    Write-Host 'Standalone EXE generated a thumbnail and exited successfully.'
+    Write-Host 'Standalone EXE recovered after a read lock, indexed a new image and exited successfully.'
 } finally {
     if ($locked) { $locked.Dispose() }
     if ($proc -and !$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }

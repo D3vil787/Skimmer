@@ -2,19 +2,19 @@
 
 ## Русский
 
+### 0.9.0
+
+- При небольших изменениях Skimmer читает сведения только о затронутых фотографиях. При массовых изменениях и сбоях наблюдения папка проверяется целиком.
+- При быстром листании текущий кадр получает приоритет. Во время полноэкранного просмотра фоновая индексация приостанавливается.
+- Добавлены тесты обновления списка при всех режимах сортировки и стенд для замеров на больших папках.
+
 ### 0.8.1
 
-- При сбое создания миниатюры Skimmer повторяет попытку. Временные ошибки больше не сохраняются в кэше.
-- Исправлены просмотр в масштабе 100% при быстром листании и освобождение изображений при закрытии.
-- После сбоя наблюдения Skimmer повторно подключается к папке и проверяет её содержимое.
-- В окне обновления можно пролистать историю всех версий до 0.1.0. Сначала идут самые свежие изменения.
-- Начиная с 0.8.1 окно показывает историю на языке интерфейса, отмечает установленную версию и больше не обрезает текст после 4 000 символов.
+История версий на языке интерфейса с отметкой установленной версии. Повторные попытки создания превью, восстановление наблюдения за папкой, исправления масштаба 100% и освобождения памяти.
 
 ### 0.8.0
 
-- Переход на .NET 10 LTS. Сохранены один автономный EXE, настройки и кэш.
-- Добавлены шесть тестов для папок и кэша. Перед выпуском проверяется запуск EXE и создание превью.
-- На GitHub появились снимки обеих тем и прямая ссылка на скачивание.
+Переход на .NET 10 LTS. Добавлены тесты папок, кэша и запуска EXE, обновлены страницы проекта.
 
 ### 0.7.5
 
@@ -86,19 +86,19 @@ Skimmer запоминает ширину дерева папок с учёто�
 
 ## English
 
+### 0.9.0
+
+- Small updates read metadata only for changed photos. Large batches and watcher failures trigger a full rescan.
+- The current photo takes priority when paging quickly. Background indexing pauses during full-screen viewing.
+- Added tests for every sort mode and a benchmark for large folders.
+
 ### 0.8.1
 
-- Failed thumbnails are retried. Temporary errors no longer persist in the cache.
-- Fixed 100% zoom while paging and disposal of images after closing the viewer.
-- Skimmer reconnects and rescans after folder notifications fail.
-- Scroll through every release back to 0.1.0 in the update dialog, newest first.
-- Starting with 0.8.1, the dialog uses the interface language, marks the installed version and displays more than 4,000 characters.
+Localized release history with installed version marker, thumbnail retries, watcher recovery, 100% zoom and memory fixes.
 
 ### 0.8.0
 
-- Moved to .NET 10 LTS, keeping the standalone EXE, settings and cache.
-- Added six folder and cache tests. Releases now require startup and thumbnail checks.
-- Added screenshots and a direct download link to GitHub.
+Moved to .NET 10 LTS. Added folder, cache and startup tests and updated project pages.
 
 ### 0.7.5
 

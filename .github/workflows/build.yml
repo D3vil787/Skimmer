@@ -50,6 +50,9 @@ jobs:
           path: logs/*.trx
           if-no-files-found: ignore
 
+      - name: Exercise cold and warm folder opens with 1,000 JPEGs
+        run: dotnet run --project tests/Skimmer.Bench -c Release -- 1000
+
       - name: Publish portable exe (self-contained, nothing to install)
         shell: bash
         run: |

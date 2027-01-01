@@ -113,18 +113,17 @@ sealed class BackgroundIndexer
         var store = StoreManager.Acquire(dir);
         try
         {
-            var live = new HashSet<string>(files.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-            StoreManager.TryCompact(store, live);
+            StoreManager.TryCompact(store, files);
 
             foreach (var f in files)
             {
+                if (stop || restart) break;
+                WaitWhileUserBusy();
                 if (stop || restart) break;
                 if (store.Has(f.Name, f.Mtime, f.Size)) continue;
 
                 Active = true;
                 CurrentFolder = dir;
-                WaitWhileUserBusy();
-                if (stop || restart) break;
 
                 byte[] data;
                 try { data = ImageLoader.CreateThumbJpeg(f.FullPath); }

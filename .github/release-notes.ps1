@@ -25,7 +25,7 @@ $notes = foreach ($i in 1,2) {
     $previous = $versions -join ','
 }
 $result = $notes -join "`n`n"
-if ($Version -eq [version]'0.8.1' -and $result.ReplaceLineEndings("`r`n").Length -gt 4000) {
+if ($Version -le [version]'0.9.0' -and $result.ReplaceLineEndings("`r`n").Length -gt 4000) {
     throw 'The 0.8.0 dialog would truncate this release history'
 }
 $result | Set-Content release-notes.txt -Encoding utf8NoBOM

@@ -51,8 +51,10 @@ sealed class MainForm : Form, IThemeAware
     long nextWatchAttempt;
     readonly System.Windows.Forms.Timer fsTimer = new() { Interval = 1000 };
     volatile bool fsDirty;
+    readonly HashSet<string> changedPaths = new(StringComparer.Ordinal);
+    bool fullScan;
     bool refreshing;
-    bool viewerOpen;
+    volatile bool viewerOpen;
     bool userDragsSplitter;     // set by SplitterMoving, which fires only for a user drag
     int treeWidth96 = -1;       // tree width the user chose, in 96-dpi units
     int ctxIndex = -1;
@@ -77,7 +79,7 @@ sealed class MainForm : Form, IThemeAware
         RestoreWindowBounds(s);
         BuildUi(s);
 
-        indexer = new BackgroundIndexer(() => session?.IsBusy ?? false);
+        indexer = new BackgroundIndexer(() => viewerOpen || (session?.IsBusy ?? false));
 
         DragEnter += OnDragEnterFiles;
         DragDrop += OnDropFiles;
@@ -516,6 +518,8 @@ sealed class MainForm : Form, IThemeAware
         openCts = new CancellationTokenSource();
         var ct = openCts.Token;
         int ticket = ++openTicket;
+        // Queue changes that arrive between directory enumeration and the first paint.
+        Watch(path);
         SetState(Lang.Get("status.loading"));
         stInfo.Text = "";
         stCount.Text = "";
@@ -545,7 +549,7 @@ sealed class MainForm : Form, IThemeAware
         session = ns;
         ns.Start();
         grid.SetSession(ns);
-        Watch(ns.Path);
+        if (fsDirty) fsTimer.Start();
         SetState("");
         stCount.Text = Lang.Format("status.files", ns.Files.Length, Fmt.Size(ns.Files.Sum(f => f.Size)));
         OnUiTimer();
@@ -620,9 +624,9 @@ sealed class MainForm : Form, IThemeAware
         var s = session;
         if (s == null || s.Files.Length == 0) return;
         using var v = new ViewerForm(s, fileIndex, Screen.FromControl(this));
-        viewerOpen = true;
+        viewerOpen = s.ViewerActive = true;
         try { v.ShowDialog(this); }
-        finally { viewerOpen = false; }
+        finally { viewerOpen = s.ViewerActive = false; }
 
         grid.SelectIndex(s.GridIndexOfFile(v.CurrentIndex));
         grid.Focus();
@@ -744,7 +748,11 @@ sealed class MainForm : Form, IThemeAware
     {
         watcher?.Dispose();
         watcher = null;
-        fsDirty = recovery;
+        lock (changedPaths)
+        {
+            changedPaths.Clear();
+            fsDirty = fullScan = recovery;
+        }
         fsTimer.Stop();
         nextWatchAttempt = Environment.TickCount64 + 15000;
         FileSystemWatcher w = null;
@@ -756,34 +764,34 @@ sealed class MainForm : Form, IThemeAware
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024
             };
-            w.Created += (_, e) => OnFsEvent(e.FullPath, false);
-            w.Deleted += (_, e) => OnFsEvent(e.FullPath, false);
-            w.Changed += (_, e) => OnFsEvent(e.FullPath, true);
-            w.Renamed += (_, e) => { OnFsEvent(e.OldFullPath, false); OnFsEvent(e.FullPath, false); };
+            w.Created += (_, e) => OnFsEvent(w, e.FullPath, false);
+            w.Deleted += (_, e) => OnFsEvent(w, e.FullPath, false);
+            w.Changed += (_, e) => OnFsEvent(w, e.FullPath, true);
+            w.Renamed += (_, e) => { OnFsEvent(w, e.OldFullPath, false); OnFsEvent(w, e.FullPath, false); };
             w.Error += (_, _) =>
             {
                 try
                 {
                     BeginInvoke(() =>
                     {
-                        if (watcher != w || session == null || IsDisposed) return;
+                        if (watcher != w || IsDisposed) return;
                         w.Dispose();
                         watcher = null;
-                        fsDirty = true;
+                        lock (changedPaths) fsDirty = fullScan = true;
                         fsTimer.Start();
                     });
                 }
                 catch (InvalidOperationException) { }
             };
-            w.EnableRaisingEvents = true;
             watcher = w;
+            w.EnableRaisingEvents = true;
         }
-        catch { w?.Dispose(); } // retry and rescan even on shares without notifications
+        catch { watcher = null; w?.Dispose(); } // retry and rescan even on shares without notifications
         if (recovery) fsTimer.Start();
     }
 
     /// <summary>Called on a thread-pool thread.</summary>
-    void OnFsEvent(string fullPath, bool isChange)
+    void OnFsEvent(FileSystemWatcher source, string fullPath, bool isChange)
     {
         if (fullPath != null)
         {
@@ -792,7 +800,14 @@ sealed class MainForm : Form, IThemeAware
             // content changes of subfolders do not affect this view; created/deleted/renamed folders do
             if (!image && (isChange || File.Exists(fullPath))) return;
         }
-        fsDirty = true;
+        lock (changedPaths)
+        {
+            if (source != watcher) return;
+            if (!fullScan && changedPaths.Count < 256) changedPaths.Add(fullPath);
+            else fullScan = true;
+            if (fsDirty) return;
+            fsDirty = true;
+        }
         try
         {
             BeginInvoke(new Action(() =>
@@ -809,18 +824,29 @@ sealed class MainForm : Form, IThemeAware
         if (!fsDirty) return;
         if (viewerOpen || session == null) return;   // applied after the viewer closes / on the next open
         if (refreshing) { fsTimer.Start(); return; }
-        _ = SoftRefreshAsync(null);
+        _ = SoftRefreshAsync(null, useEvents: true);
     }
 
     /// <summary>Re-reads the open folder in the background and swaps it in without losing scroll / selection.</summary>
-    async Task SoftRefreshAsync(string focusName)
+    async Task SoftRefreshAsync(string focusName, bool useEvents = false)
     {
         var old = session;
         if (old == null) return;
-        if (refreshing) { fsDirty = true; fsTimer.Start(); return; }
+        if (refreshing)
+        {
+            lock (changedPaths) fsDirty = fullScan = true;
+            fsTimer.Start();
+            return;
+        }
 
         refreshing = true;
-        fsDirty = false;
+        string[] paths;
+        lock (changedPaths)
+        {
+            paths = useEvents && !fullScan ? changedPaths.ToArray() : null;
+            changedPaths.Clear();
+            fsDirty = fullScan = false;
+        }
         int ticket = openTicket;
         var st = AppSettings.Current;
         int mode = st.SortMode;
@@ -830,7 +856,8 @@ sealed class MainForm : Form, IThemeAware
         FolderSession ns = null;
         try
         {
-            ns = await Task.Run(() => FolderSession.Open(old.Path, mode, desc, CancellationToken.None));
+            var token = openCts.Token;
+            ns = await Task.Run(() => old.Refresh(paths, mode, desc, token), token);
         }
         catch { }
         finally { refreshing = false; }
@@ -838,7 +865,7 @@ sealed class MainForm : Form, IThemeAware
         {
             if (session == old && !IsDisposed)
             {
-                fsDirty = true;
+                lock (changedPaths) fsDirty = fullScan = true;
                 fsTimer.Interval = 15000;
                 fsTimer.Start();
             }
@@ -849,7 +876,8 @@ sealed class MainForm : Form, IThemeAware
         if (ticket != openTicket || session != old || IsDisposed || viewerOpen)
         {
             ns.Dispose();
-            if (viewerOpen && session == old) fsDirty = true;
+            if (viewerOpen && session == old)
+                lock (changedPaths) fsDirty = fullScan = true;
             return;
         }
 

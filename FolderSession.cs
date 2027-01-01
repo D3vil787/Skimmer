@@ -54,6 +54,7 @@ sealed class FolderSession : IDisposable
     Thread[] workers;
     int bgCursor = -1;
     volatile bool bgFinished;
+    public volatile bool ViewerActive;
     int done;
     int disposed;
 
@@ -130,7 +131,7 @@ sealed class FolderSession : IDisposable
         return list.ToArray();
     }
 
-    static void Sort(FileEntry[] files, int mode, bool desc)
+    static Comparison<FileEntry> Order(int mode, bool desc)
     {
         Comparison<FileEntry> cmp = mode switch
         {
@@ -138,8 +139,53 @@ sealed class FolderSession : IDisposable
             2 => (a, b) => a.Size != b.Size ? a.Size.CompareTo(b.Size) : Native.StrCmpLogicalW(a.Name, b.Name),
             _ => (a, b) => Native.StrCmpLogicalW(a.Name, b.Name),
         };
-        Array.Sort(files, cmp);
-        if (desc) Array.Reverse(files);
+        return desc ? (a, b) => cmp(b, a) : cmp;
+    }
+
+    // The unchanged portion is already sorted. Only stat and sort the changed names.
+    internal static FileEntry[] MergeChanges(FileEntry[] previous, string[] paths, int mode, bool desc)
+    {
+        var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var updates = new List<FileEntry>();
+        foreach (var path in paths)
+        {
+            string name = System.IO.Path.GetFileName(path);
+            if (!changed.Add(name) || name.StartsWith("._", StringComparison.Ordinal) || !ImageLoader.IsImage(name))
+                return null;
+            var file = new FileInfo(path);
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.Directory) != 0) return null;
+                updates.Add(new FileEntry { Name = name, FullPath = path, Size = file.Length, Mtime = file.LastWriteTimeUtc.Ticks });
+            }
+            catch (FileNotFoundException) { } // removed or renamed
+        }
+        var compare = Order(mode, desc);
+        updates.Sort(compare);
+        var merged = new List<FileEntry>(previous.Length + updates.Count);
+        int next = 0;
+        foreach (var entry in previous)
+        {
+            if (changed.Contains(entry.Name)) continue;
+            while (next < updates.Count && compare(updates[next], entry) < 0) merged.Add(updates[next++]);
+            merged.Add(entry);
+        }
+        while (next < updates.Count) merged.Add(updates[next++]);
+        return merged.ToArray();
+    }
+
+    public FolderSession Refresh(string[] paths, int mode, bool desc, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (paths is { Length: > 0 and <= 256 } && !Folders.Any(d => ImageLoader.IsImage(d.Name)))
+        {
+            FileEntry[] files = null;
+            try { files = MergeChanges(Files, paths, mode, desc); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (files != null) return Create(Path, Folders, files, ct, false);
+        }
+        return Open(Path, mode, desc, ct);
     }
 
     /// <summary>Runs on a background thread: list, sort, open cache, count missing thumbnails.</summary>
@@ -147,14 +193,18 @@ sealed class FolderSession : IDisposable
     {
         var folders = ListFolders(path, ct);
         var files = ListFiles(path, ct);
-        Sort(files, sortMode, desc);
+        Array.Sort(files, Order(sortMode, desc));
+        return Create(path, folders, files, ct, true);
+    }
+
+    static FolderSession Create(string path, DirEntry[] folders, FileEntry[] files, CancellationToken ct, bool compact)
+    {
         ct.ThrowIfCancellationRequested();
 
         var store = StoreManager.Acquire(path);
         try
         {
-            var live = new HashSet<string>(files.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-            StoreManager.TryCompact(store, live);
+            if (compact) StoreManager.TryCompact(store, files);
             int missing = 0;
             foreach (var f in files)
                 if (!store.Has(f.Name, f.Mtime, f.Size)) missing++;
@@ -238,15 +288,14 @@ sealed class FolderSession : IDisposable
                 while (requests.Count > 0)
                 {
                     int c = requests.Pop();
-                    if (c < 0 || (c >= visFirst && c <= visLast))
+                    if ((c < 0 || (c >= visFirst && c <= visLast)) && inflight.Add(c))
                     {
                         key = c;
                         requested = true;
-                        inflight.Add(c);
                         break;
                     }
                 }
-                if (!requested && retries.TryTake(Environment.TickCount64, out int retry))
+                if (!requested && !ViewerActive && retries.TryTake(Environment.TickCount64, out int retry))
                 {
                     key = retry;
                     requested = true;
@@ -281,7 +330,7 @@ sealed class FolderSession : IDisposable
 
     int NextBackground()
     {
-        if (bgFinished) return -1;
+        if (bgFinished || ViewerActive) return -1;
         while (true)
         {
             int i = Interlocked.Increment(ref bgCursor);

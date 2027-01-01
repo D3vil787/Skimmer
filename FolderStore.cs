@@ -201,15 +201,16 @@ sealed class FolderStore : IDisposable
     /// Drops thumbnails of deleted/replaced files when they make up a big part of the cache.
     /// Call only while nobody else uses this store.
     /// </summary>
-    public void CompactIfNeeded(HashSet<string> liveNames)
+    public void CompactIfNeeded(FileEntry[] files)
     {
         lock (gate)
         {
+            if (records < 200) return;
             int liveCount = 0;
-            foreach (var k in map.Keys) if (liveNames.Contains(k)) liveCount++;
+            foreach (var file in files) if (map.ContainsKey(file.Name)) liveCount++;
             int garbage = records - liveCount;
-            if (records < 200 || garbage < records * 0.3) return;
-            try { CompactLocked(liveNames); } catch { }
+            if (garbage < records * 0.3) return;
+            try { CompactLocked(new HashSet<string>(files.Select(f => f.Name), StringComparer.OrdinalIgnoreCase)); } catch { }
         }
     }
 
@@ -321,7 +322,7 @@ static class StoreManager
     }
 
     /// <summary>Compacts only if the caller is the sole user of the store.</summary>
-    public static void TryCompact(FolderStore s, HashSet<string> live)
+    public static void TryCompact(FolderStore s, FileEntry[] live)
     {
         lock (open)
         {

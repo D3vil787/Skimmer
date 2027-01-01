@@ -9,6 +9,45 @@ public sealed class FolderTests : IDisposable
     string FilePath(string name) => Path.Combine(root.FullName, name);
     public void Dispose() => root.Delete(true);
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public void IncrementalRefreshMatchesDiskAndPreservesOrder(int mode, bool desc)
+    {
+        string[] names = ["img1.jpg", "img2.jpg", "img10.jpg", "img20.jpg", "img30.jpg"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            File.WriteAllText(FilePath(names[i]), new string('a', i + 1));
+            File.SetLastWriteTimeUtc(FilePath(names[i]), DateTime.UnixEpoch.AddDays(i));
+        }
+        var previous = FolderSession.MergeChanges([], names.Select(FilePath).ToArray(), mode, desc);
+        File.Delete(FilePath(names[0]));
+        File.Move(FilePath(names[1]), FilePath("img3.jpg"));
+        File.WriteAllText(FilePath("img11.jpg"), "new");
+        File.WriteAllText(FilePath(names[2]), "overwritten");
+        var changed = new[] { names[0], names[1], names[2], "img3.jpg", "img11.jpg" };
+        var actual = FolderSession.MergeChanges(previous, changed.Select(FilePath).ToArray(), mode, desc);
+        var all = FolderSession.ListFiles(root.FullName);
+        var expected = all.OrderBy(f => mode == 1 ? f.Mtime : mode == 2 ? f.Size : 0)
+            .ThenBy(f => int.Parse(f.Name[3..^4])).ToArray();
+        if (desc) Array.Reverse(expected);
+        Assert.Equal(expected.Select(f => (f.Name, f.Size, f.Mtime)), actual.Select(f => (f.Name, f.Size, f.Mtime)));
+        Assert.Same(previous.Single(f => f.Name == names[4]), actual.Single(f => f.Name == names[4]));
+    }
+
+    [Fact]
+    public void AmbiguousEventsRequestFullScan()
+    {
+        root.CreateSubdirectory("folder.jpg");
+        Assert.Null(FolderSession.MergeChanges([], [FilePath("folder.jpg")], 0, false));
+        Assert.Null(FolderSession.MergeChanges([], [FilePath("folder")], 0, false));
+        Assert.Null(FolderSession.MergeChanges([], [FilePath("a.jpg"), FilePath("A.jpg")], 0, false));
+    }
+
     [Fact]
     public void FailureDoesNotBlockRecoveryWithUnchangedMetadata()
     {

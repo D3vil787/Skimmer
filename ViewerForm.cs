@@ -23,7 +23,6 @@ sealed class ViewerForm : Form
     readonly HashSet<int> loading = new();
     readonly HashSet<int> failed = new();
     readonly HashSet<int> removed = new();   // deleted while the viewer was open
-    readonly SemaphoreSlim gate = new(3);
     readonly Rectangle screen;
 
     int index;
@@ -87,16 +86,27 @@ sealed class ViewerForm : Form
         DisposeFull();
 
         DisposePreview();
+        FillSlots();
         if (!cache.ContainsKey(i))
         {
             preview = session.LoadThumbBitmap(i);
             previewIndex = preview != null ? i : -1;
         }
 
-        RequestLoad(i);
-        for (int k = 1; k <= PrefetchAhead; k++) RequestLoad(i + direction * k);
-        for (int k = 1; k <= PrefetchBehind; k++) RequestLoad(i - direction * k);
         Invalidate();
+    }
+
+    // Rebuild priorities on every navigation/completion. Never queue stale
+    // prefetch work, and leave one of three decoders available for navigation.
+    void FillSlots()
+    {
+        if (closing) return;
+        if (loading.Count < 3) RequestLoad(index);
+        int limit = loading.Contains(index) ? 3 : 2;
+        for (int k = 1; k <= PrefetchAhead && loading.Count < limit; k++)
+            RequestLoad(index + direction * k);
+        for (int k = 1; k <= PrefetchBehind && loading.Count < limit; k++)
+            RequestLoad(index - direction * k);
     }
 
     async void RequestLoad(int i)
@@ -108,31 +118,21 @@ sealed class ViewerForm : Form
         int w = screen.Width, h = screen.Height;
 
         LoadedImage img = null;
-        bool skipped = false;
-        await gate.WaitAsync();
-        try
-        {
-            skipped = closing || Math.Abs(i - index) > PrefetchAhead + 2;
-            if (!skipped) img = await Task.Run(() => ImageLoader.LoadFull(path, w, h));
-        }
+        try { img = await Task.Run(() => ImageLoader.LoadFull(path, w, h)); }
         catch { }
-        finally { gate.Release(); }
-        OnLoaded(i, img, skipped);
+        OnLoaded(i, img);
+        FillSlots();
     }
 
-    void OnLoaded(int i, LoadedImage img, bool skipped)
+    void OnLoaded(int i, LoadedImage img)
     {
         loading.Remove(i);
         if (closing || removed.Contains(i)) { img?.Bmp.Dispose(); return; }
 
         if (img == null)
         {
-            if (!skipped) failed.Add(i);
-            if (i == index)
-            {
-                if (skipped) RequestLoad(i);
-                Invalidate();
-            }
+            failed.Add(i);
+            if (i == index) Invalidate();
             return;
         }
 
