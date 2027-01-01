@@ -1,0 +1,36 @@
+param([Parameter(Mandatory)][string]$Exe)
+$ErrorActionPreference = 'Stop'
+$dir = New-Item -ItemType Directory -Path (Join-Path $PWD "smoke-$([guid]::NewGuid())")
+$proc = $null
+try {
+    Copy-Item $Exe "$dir/Skimmer.exe"
+    $photos = New-Item -ItemType Directory -Path "$dir/Photos"
+    Add-Type -AssemblyName System.Drawing
+    $image = [Drawing.Bitmap]::new(80, 60)
+    try { $image.Save("$photos/test.png", [Drawing.Imaging.ImageFormat]::Png) }
+    finally { $image.Dispose() }
+    '{"AutoUpdateCheck":false,"BackgroundIndexing":false}' | Set-Content "$dir/Skimmer.settings.json"
+    $start = [Diagnostics.ProcessStartInfo]::new("$dir/Skimmer.exe")
+    $start.UseShellExecute = $false
+    $start.ArgumentList.Add($photos.FullName)
+    # Skimmer uses the user profile if launched from TEMP. Keep the smoke test isolated.
+    $temp = New-Item -ItemType Directory -Path "$dir/tmp"
+    $start.Environment['TEMP'] = $temp.FullName
+    $start.Environment['TMP'] = $temp.FullName
+    $proc = [Diagnostics.Process]::Start($start)
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        Start-Sleep -Milliseconds 250
+        $proc.Refresh()
+        if ($proc.HasExited) { throw "Unexpected exit: $($proc.ExitCode)" }
+        if (Test-Path "$dir/Skimmer.log") { throw (Get-Content "$dir/Skimmer.log" -Raw) }
+        $ready = Get-ChildItem "$dir/SkimmerCache/*.dat" -ErrorAction SilentlyContinue | Where-Object Length -gt 0
+    } until (($ready -and $proc.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -gt $deadline)
+    if (!$ready -or !$proc.CloseMainWindow() -or !$proc.WaitForExit(10000) -or $proc.ExitCode -ne 0) {
+        throw 'Standalone startup, thumbnail generation or shutdown failed'
+    }
+    Write-Host 'Standalone EXE generated a thumbnail and exited successfully.'
+} finally {
+    if ($proc -and !$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+    Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+}

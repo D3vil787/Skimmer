@@ -3,7 +3,14 @@
 **A fast, portable photo browser for folders with tens of thousands of pictures.**
 One `.exe`, no installer, no database server, no bloat.
 
-[Русская версия](README.ru.md)
+[**Download Skimmer.exe · Windows x64**](https://github.com/D3vil787/Skimmer/releases/latest/download/Skimmer.exe) · [Release notes](CHANGELOG.md) · [Русская версия](README.ru.md)
+
+[![Build and tests](https://github.com/D3vil787/Skimmer/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/D3vil787/Skimmer/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/D3vil787/Skimmer)](https://github.com/D3vil787/Skimmer/releases/latest)
+
+![Skimmer in Fluent Light with a sample landscape gallery](docs/light.png)
+
+[View the dark theme](docs/dark.png)
 
 Skimmer looks like a classic file manager: folder tree on the left, thumbnails on the right.
 While a folder is open it quietly builds thumbnails for *every* file in it, stores them in a
@@ -15,7 +22,7 @@ compact on-disk cache, and the next time you open that folder everything appears
 - **Subfolders as tiles** with a preview of the first photos inside; going *Up* selects the folder you came from.
 - **Explorer-style selection** - rubber-band drag over the empty space (Ctrl adds/removes, Shift adds to the current selection), Ctrl+click, Shift+click, Shift+arrows, Ctrl+A; `Del` sends to the Recycle Bin, `Shift+Del` deletes permanently (Windows asks). Works in the full-screen viewer too, handy for culling.
 - **Live updates** – new, deleted, renamed or rewritten photos show up by themselves (a file still being copied gets its thumbnail once it is complete); scroll position and selection stay put.
-- **Built for huge folders** – the grid is fully virtual, so 50,000 photos in one folder cost no more than 50.
+- **Virtual grid** – only visible tiles and nearby previews need to be rendered. Listing and sorting still depend on folder size.
 - **Instant thumbnails from a persistent cache** – open a folder a second time and all previews are already there.
 - **Background indexing** – while the app is running it can index folders you choose in *Settings* (with subfolders) and re-scan them periodically, so your cameras' / photo archive folders are always ready.
 - **Full-screen viewer** – double-click or `Enter`. Neighbouring photos are pre-decoded, a cached thumbnail is shown immediately, so paging with the arrow keys feels instant.
@@ -55,7 +62,7 @@ You can also start it as `Skimmer.exe "D:\Photos"` or `Skimmer.exe "D:\Photos\im
 ## Download
 
 Grab `Skimmer.exe` from [**Releases**](../../releases) (or from the *Actions* artifacts of any commit).
-It is fully self-contained (~60 MB): nothing to install. Windows 10 / 11, x64.
+It is fully self-contained: nothing to install. Windows 10 / 11, x64.
 
 ## Updates
 
@@ -83,7 +90,7 @@ times faster than decoding the whole JPEG.
 
 ## Build
 
-Requires the .NET 8 SDK on Windows.
+Requires the .NET 10 SDK on Windows. Run `dotnet test tests/Skimmer.Tests -c Release` to run the tests.
 
 ```bat
 build.bat

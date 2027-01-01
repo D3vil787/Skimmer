@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>true</UseWPF>
     <Nullable>disable</Nullable>
@@ -11,7 +11,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Skimmer</AssemblyName>
     <RootNamespace>Skimmer</RootNamespace>
-    <Version>0.7.5</Version>
+    <Version>0.8.0</Version>
     <Product>Skimmer</Product>
     <Description>Fast portable photo browser</Description>
     <ApplicationIcon>Skimmer.ico</ApplicationIcon>

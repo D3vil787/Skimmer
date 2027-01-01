@@ -66,6 +66,7 @@ sealed class BreadcrumbBar : Control, IThemeAware
 
     // ------------------------------------------------------------ public API
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string PathText
     {
         get => path;

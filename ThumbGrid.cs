@@ -105,6 +105,7 @@ sealed class ThumbGrid : Control, IThemeAware
 
     public int SelectedCount => selection.Count;
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int TileSize
     {
         get => tileSize;
@@ -117,6 +118,7 @@ sealed class ThumbGrid : Control, IThemeAware
         }
     }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool ShowNames
     {
         get => showNames;

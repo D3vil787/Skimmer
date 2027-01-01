@@ -17,7 +17,10 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+
+      - name: Select .NET 10 SDK on hosted runners
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 
       # A release is made automatically when Version in Skimmer.csproj has no tag yet.
       - name: Detect version
@@ -34,18 +37,27 @@ jobs:
           fi
           echo "Version: $VER"
 
-      # Brand book: every program keeps the palette contrast test (UiKit tests/ThemeCatalogTests.cs)
-      - name: Test (palette contrast, language files)
+      - name: Test cache, folder scans, grid, themes and translations
         shell: bash
         run: |
           mkdir -p logs
-          dotnet test tests/Skimmer.Tests/Skimmer.Tests.csproj -c Release 2>&1 | tee logs/tests.log
+          dotnet test tests/Skimmer.Tests/Skimmer.Tests.csproj -c Release --logger "trx;LogFileName=tests.trx" --results-directory logs 2>&1 | tee logs/tests.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: logs/*.trx
+          if-no-files-found: ignore
 
       - name: Publish portable exe (self-contained, nothing to install)
         shell: bash
         run: |
           mkdir -p logs
           dotnet publish Skimmer.csproj -c Release -p:PublishSingleFile=true -o out/portable 2>&1 | tee logs/portable.log
+
+      - name: Check standalone startup and thumbnail generation
+        run: ./.github/smoke.ps1 -Exe out/portable/Skimmer.exe
 
       - name: Collect
         shell: pwsh
@@ -79,7 +91,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p ci
-          cp -r logs/. ci/ 2>/dev/null || true
+          cp logs/*.log ci/ 2>/dev/null || true
           grep -hE "error |warning CS|\[FAIL\]|Failed |Assert\." logs/*.log > ci/errors.txt 2>/dev/null || true
           {
             echo "commit: $GITHUB_SHA"

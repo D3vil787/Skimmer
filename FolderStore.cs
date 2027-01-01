@@ -44,13 +44,15 @@ sealed class FolderStore : IDisposable
         return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
     }
 
-    public FolderStore(string folder)
+    public FolderStore(string folder) : this(folder, AppPaths.CacheDir) { }
+
+    internal FolderStore(string folder, string cacheDir)
     {
         FolderPath = folder;
-        Directory.CreateDirectory(AppPaths.CacheDir);
+        Directory.CreateDirectory(cacheDir);
         string key = KeyFor(folder);
-        idxPath = Path.Combine(AppPaths.CacheDir, key + ".idx");
-        datPath = Path.Combine(AppPaths.CacheDir, key + ".dat");
+        idxPath = Path.Combine(cacheDir, key + ".idx");
+        datPath = Path.Combine(cacheDir, key + ".dat");
         LoadOrCreate();
         try { File.SetLastWriteTimeUtc(idxPath, DateTime.UtcNow); } catch { }   // "used just now" marker for the cleaner
     }
