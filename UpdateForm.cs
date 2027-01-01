@@ -59,9 +59,8 @@ sealed class UpdateForm : Form
         txtNotes.Dock = DockStyle.Fill;
         txtNotes.BorderStyle = BorderStyle.FixedSingle;
         txtNotes.Margin = Padding.Empty;
-        string notes = (info.Notes ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n").Trim();
-        if (notes.Length > 4000) notes = notes.Substring(0, 4000) + "…";
-        txtNotes.Text = notes;
+        txtNotes.Text = FormatHistory(info.Notes, Lang.Code, UpdateService.CurrentText, Lang.Get("upd.installed"));
+        txtNotes.Select(0, 0);
         root.Controls.Add(txtNotes, 0, 1);
 
         lblStatus.AutoSize = true;
@@ -103,6 +102,21 @@ sealed class UpdateForm : Form
         AcceptButton = btnInstall;
         CancelButton = btnLater;
         UiStyle.Attach(this);
+    }
+
+    internal static string FormatHistory(string notes, string language, string current, string installed)
+    {
+        string text = (notes ?? "").ReplaceLineEndings("\n").Trim();
+        const string separator = "\n\nEnglish\n\n";
+        int split = text.IndexOf(separator, StringComparison.Ordinal);
+        if (!text.StartsWith("Русский\n\n", StringComparison.Ordinal) || split <= "Русский\n\n".Length)
+            return text.ReplaceLineEndings();
+
+        string section = language == "ru" ? text["Русский\n\n".Length..split] : text[(split + separator.Length)..];
+        string tag = "v" + current;
+        return string.Join(Environment.NewLine, section.Split('\n').Select(line =>
+            line == tag || line.StartsWith(tag + " — ", StringComparison.Ordinal)
+                ? $"{tag} ({installed}){line[tag.Length..]}" : line));
     }
 
     async void OnInstall()
