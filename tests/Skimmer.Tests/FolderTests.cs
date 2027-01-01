@@ -10,6 +10,50 @@ public sealed class FolderTests : IDisposable
     public void Dispose() => root.Delete(true);
 
     [Fact]
+    public void FailureDoesNotBlockRecoveryWithUnchangedMetadata()
+    {
+        using var store = Open();
+        Assert.False(store.Put("a.jpg", 10, 12, []));
+        Assert.False(store.Has("a.jpg", 10, 12));
+        Assert.True(store.Put("a.jpg", 10, 12, [1]));
+        Assert.True(store.TryGet("a.jpg", 10, 12, out _));
+    }
+
+    [Fact]
+    public void LegacyFailureIsForgottenOnOpen()
+    {
+        using (var store = Open()) store.Put("legacy.jpg", 10, 12, [1]);
+        var path = Directory.GetFiles(FilePath("cache"), "*.idx").Single();
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Seek(-sizeof(int), SeekOrigin.End);
+            stream.Write(new byte[sizeof(int)]);
+        }
+        using var reopened = Open();
+        Assert.False(reopened.Has("legacy.jpg", 10, 12));
+        Assert.True(reopened.Put("legacy.jpg", 10, 12, [42]));
+    }
+
+    [Fact]
+    public void TemporaryErrorsRetryThreeTimesWithoutBusyLoop()
+    {
+        var retries = new ThumbnailRetries();
+        long now = 10;
+        foreach (int delay in new[] { 2000, 10000, 60000 })
+        {
+            Assert.False(retries.Fail(5, now));
+            now += delay;
+            Assert.True(retries.Waiting(5));
+            Assert.False(retries.TryTake(now - 1, out _));
+            Assert.True(retries.TryTake(now, out int item));
+            Assert.Equal(5, item);
+            Assert.False(retries.Waiting(5));
+        }
+        Assert.True(retries.Fail(5, now));
+        Assert.False(retries.TryTake(long.MaxValue, out _));
+    }
+
+    [Fact]
     public void ScanSkipsSidecarsAndNestedFiles()
     {
         foreach (string name in new[] { "Фото 1.JPG", "._Photo.jpg", "notes.txt" })

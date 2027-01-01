@@ -48,6 +48,7 @@ sealed class MainForm : Form, IThemeAware
 
     // live updates of the open folder
     FileSystemWatcher watcher;
+    long nextWatchAttempt;
     readonly System.Windows.Forms.Timer fsTimer = new() { Interval = 1000 };
     volatile bool fsDirty;
     bool refreshing;
@@ -739,15 +740,17 @@ sealed class MainForm : Form, IThemeAware
 
     // ================================================================ live folder updates
 
-    void Watch(string path)
+    void Watch(string path, bool recovery = false)
     {
         watcher?.Dispose();
         watcher = null;
-        fsDirty = false;
+        fsDirty = recovery;
         fsTimer.Stop();
+        nextWatchAttempt = Environment.TickCount64 + 15000;
+        FileSystemWatcher w = null;
         try
         {
-            var w = new FileSystemWatcher(path)
+            w = new FileSystemWatcher(path)
             {
                 IncludeSubdirectories = false,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
@@ -757,11 +760,26 @@ sealed class MainForm : Form, IThemeAware
             w.Deleted += (_, e) => OnFsEvent(e.FullPath, false);
             w.Changed += (_, e) => OnFsEvent(e.FullPath, true);
             w.Renamed += (_, e) => { OnFsEvent(e.OldFullPath, false); OnFsEvent(e.FullPath, false); };
-            w.Error += (_, _) => OnFsEvent(null, false);   // buffer overflow etc.: just re-read
+            w.Error += (_, _) =>
+            {
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (watcher != w || session == null || IsDisposed) return;
+                        w.Dispose();
+                        watcher = null;
+                        fsDirty = true;
+                        fsTimer.Start();
+                    });
+                }
+                catch (InvalidOperationException) { }
+            };
             w.EnableRaisingEvents = true;
             watcher = w;
         }
-        catch { }   // some network shares do not support change notifications
+        catch { w?.Dispose(); } // retry and rescan even on shares without notifications
+        if (recovery) fsTimer.Start();
     }
 
     /// <summary>Called on a thread-pool thread.</summary>
@@ -816,7 +834,16 @@ sealed class MainForm : Form, IThemeAware
         }
         catch { }
         finally { refreshing = false; }
-        if (ns == null) return;
+        if (ns == null)
+        {
+            if (session == old && !IsDisposed)
+            {
+                fsDirty = true;
+                fsTimer.Interval = 15000;
+                fsTimer.Start();
+            }
+            return;
+        }
 
         // the user navigated away, the viewer opened meanwhile, or the window is closing
         if (ticket != openTicket || session != old || IsDisposed || viewerOpen)
@@ -939,6 +966,8 @@ sealed class MainForm : Form, IThemeAware
     void OnUiTimer()
     {
         var s = session;
+        if (s != null && watcher == null && !refreshing && Environment.TickCount64 >= nextWatchAttempt)
+            Watch(s.Path, recovery: true);
         string mid = "";
         if (s != null && s.MissingAtOpen > 0 && s.Done < s.MissingAtOpen)
         {

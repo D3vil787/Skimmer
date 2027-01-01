@@ -195,13 +195,8 @@ sealed class ThumbGrid : Control, IThemeAware
             }
             else it.Bmp.Dispose();
         }
-        var oldFailed = failed.ToList();
+        // A new session can recover a temporary read error even with unchanged metadata.
         failed.Clear();
-        foreach (int f in oldFailed)
-        {
-            int g = Map(f);
-            if (g >= 0 && SameContent(old, f, ns, g)) failed.Add(g);
-        }
 
         // selection
         int oldFocus = focus;
@@ -477,6 +472,7 @@ sealed class ThumbGrid : Control, IThemeAware
 
     void AddToCache(int index, Bitmap bmp)
     {
+        failed.Remove(index);
         if (lru.TryGetValue(index, out var node))
         {
             node.Value.Bmp.Dispose();

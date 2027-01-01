@@ -4,6 +4,9 @@
 
 ### 0.8.1
 
+- При сбое создания миниатюры Skimmer повторяет попытку. Временные ошибки больше не сохраняются в кэше.
+- Исправлены просмотр в масштабе 100% при быстром листании и освобождение изображений при закрытии.
+- После сбоя наблюдения Skimmer повторно подключается к папке и проверяет её содержимое.
 - В окне обновления можно пролистать историю всех версий до 0.1.0. Сначала идут самые свежие изменения.
 - Начиная с 0.8.1 окно показывает историю на языке интерфейса, отмечает установленную версию и больше не обрезает текст после 4 000 символов.
 
@@ -85,6 +88,9 @@ Skimmer запоминает ширину дерева папок с учёто�
 
 ### 0.8.1
 
+- Failed thumbnails are retried. Temporary errors no longer persist in the cache.
+- Fixed 100% zoom while paging and disposal of images after closing the viewer.
+- Skimmer reconnects and rescans after folder notifications fail.
 - Scroll through every release back to 0.1.0 in the update dialog, newest first.
 - Starting with 0.8.1, the dialog uses the interface language, marks the installed version and displays more than 4,000 characters.
 

@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 $dir = New-Item -ItemType Directory -Path (Join-Path $PWD "smoke-$([guid]::NewGuid())")
 $proc = $null
+$locked = $null
 try {
     Copy-Item $Exe "$dir/Skimmer.exe"
     $photos = New-Item -ItemType Directory -Path "$dir/Photos"
@@ -17,6 +18,9 @@ try {
     $temp = New-Item -ItemType Directory -Path "$dir/tmp"
     $start.Environment['TEMP'] = $temp.FullName
     $start.Environment['TMP'] = $temp.FullName
+    # Hold an exclusive lock through the first decode, then release it without
+    # modifying the file. A persistent failure marker would leave the cache empty.
+    $locked = [IO.File]::Open("$photos/test.png", 'Open', 'Read', 'None')
     $proc = [Diagnostics.Process]::Start($start)
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     do {
@@ -24,13 +28,20 @@ try {
         $proc.Refresh()
         if ($proc.HasExited) { throw "Unexpected exit: $($proc.ExitCode)" }
         if (Test-Path "$dir/Skimmer.log") { throw (Get-Content "$dir/Skimmer.log" -Raw) }
-        $ready = Get-ChildItem "$dir/SkimmerCache/*.dat" -ErrorAction SilentlyContinue | Where-Object Length -gt 0
+        $data = Get-ChildItem "$dir/SkimmerCache/*.dat" -ErrorAction SilentlyContinue
+        if ($locked -and $data) {
+            Start-Sleep -Milliseconds 500
+            $locked.Dispose()
+            $locked = $null
+        }
+        $ready = $data | Where-Object Length -gt 0
     } until (($ready -and $proc.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -gt $deadline)
     if (!$ready -or !$proc.CloseMainWindow() -or !$proc.WaitForExit(10000) -or $proc.ExitCode -ne 0) {
         throw 'Standalone startup, thumbnail generation or shutdown failed'
     }
     Write-Host 'Standalone EXE generated a thumbnail and exited successfully.'
 } finally {
+    if ($locked) { $locked.Dispose() }
     if ($proc -and !$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
     Remove-Item -LiteralPath $dir.FullName -Recurse -Force
 }
