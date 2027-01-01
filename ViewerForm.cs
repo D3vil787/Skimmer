@@ -34,7 +34,8 @@ sealed class ViewerForm : Form
     bool zoom100;
     LoadedImage full;
     int fullIndex = -1;
-    bool fullLoading;
+    readonly SemaphoreSlim zoomGate = new(1);
+    int zoomRequest;
     int panX, panY;
     Point dragStart;
     bool dragging;
@@ -81,6 +82,7 @@ sealed class ViewerForm : Form
         direction = i >= index ? 1 : -1;
         index = i;
         zoom100 = false;
+        zoomRequest++;
         panX = panY = 0;
         DisposeFull();
 
@@ -97,7 +99,7 @@ sealed class ViewerForm : Form
         Invalidate();
     }
 
-    void RequestLoad(int i)
+    async void RequestLoad(int i)
     {
         if (i < 0 || i >= session.Files.Length) return;
         if (cache.ContainsKey(i) || loading.Contains(i) || failed.Contains(i) || removed.Contains(i)) return;
@@ -105,28 +107,23 @@ sealed class ViewerForm : Form
         string path = session.Files[i].FullPath;
         int w = screen.Width, h = screen.Height;
 
-        Task.Run(() =>
+        LoadedImage img = null;
+        bool skipped = false;
+        await gate.WaitAsync();
+        try
         {
-            LoadedImage img = null;
-            gate.Wait();
-            try
-            {
-                // user already moved far away: skip the expensive decode
-                if (!closing && Math.Abs(i - index) <= PrefetchAhead + 2)
-                    img = ImageLoader.LoadFull(path, w, h);
-            }
-            catch { img = null; }
-            finally { gate.Release(); }
-
-            bool skipped = img == null && Math.Abs(i - index) > PrefetchAhead + 2;
-            Post(() => OnLoaded(i, img, skipped));
-        });
+            skipped = closing || Math.Abs(i - index) > PrefetchAhead + 2;
+            if (!skipped) img = await Task.Run(() => ImageLoader.LoadFull(path, w, h));
+        }
+        catch { }
+        finally { gate.Release(); }
+        OnLoaded(i, img, skipped);
     }
 
     void OnLoaded(int i, LoadedImage img, bool skipped)
     {
         loading.Remove(i);
-        if (closing) { img?.Bmp.Dispose(); return; }
+        if (closing || removed.Contains(i)) { img?.Bmp.Dispose(); return; }
 
         if (img == null)
         {
@@ -157,15 +154,6 @@ sealed class ViewerForm : Form
             cache[victim].Bmp.Dispose();
             cache.Remove(victim);
         }
-    }
-
-    void Post(Action a)
-    {
-        try
-        {
-            if (!IsDisposed && IsHandleCreated) BeginInvoke(a);
-        }
-        catch { }
     }
 
     void DisposePreview()
@@ -216,30 +204,31 @@ sealed class ViewerForm : Form
 
     // ------------------------------------------------------------ zoom 100%
 
-    void ToggleZoom()
+    async void ToggleZoom()
     {
+        int request = ++zoomRequest;
         if (zoom100) { zoom100 = false; Invalidate(); return; }
         zoom100 = true;
         panX = panY = 0;
-        if (fullIndex == index || fullLoading) { Invalidate(); return; }
+        Invalidate();
+        if (fullIndex == index) return;
 
         int i = index;
         string path = session.Files[i].FullPath;
-        fullLoading = true;
-        Task.Run(() =>
+        LoadedImage img = null;
+        await zoomGate.WaitAsync();
+        try
         {
-            LoadedImage img = null;
-            try { img = ImageLoader.LoadFull(path, 0, 0); } catch { }
-            Post(() =>
-            {
-                fullLoading = false;
-                if (closing || i != index || !zoom100) { img?.Bmp.Dispose(); return; }
-                DisposeFull();
-                full = img;
-                fullIndex = img != null ? i : -1;
-                Invalidate();
-            });
-        });
+            if (closing || request != zoomRequest) return;
+            img = await Task.Run(() => ImageLoader.LoadFull(path, 0, 0));
+        }
+        catch { }
+        finally { zoomGate.Release(); }
+        if (closing || request != zoomRequest) { img?.Bmp.Dispose(); return; }
+        DisposeFull();
+        full = img;
+        fullIndex = img != null ? i : -1;
+        if (img == null) zoom100 = false;
         Invalidate();
     }
 

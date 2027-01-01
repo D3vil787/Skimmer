@@ -9,7 +9,7 @@ struct CacheEntry
     public long Mtime;
     public long Size;
     public long Offset;
-    public int Length;   // 0 = "this file could not be decoded" marker
+    public int Length;
 }
 
 /// <summary>
@@ -107,6 +107,7 @@ sealed class FolderStore : IDisposable
                 good = fs.Position;
                 records++;
                 if (off < 0 || len < 0 || off + len > datEnd) continue;   // data file was truncated
+                if (len == 0) { map.Remove(name); continue; } // legacy decode failure: retry
                 map[name] = new CacheEntry { Mtime = m, Size = s, Offset = off, Length = len };
             }
             catch (EndOfStreamException) { break; }
@@ -135,7 +136,7 @@ sealed class FolderStore : IDisposable
             return map.TryGetValue(name, out var e) && e.Mtime == mtime && e.Size == size;
     }
 
-    /// <summary>Returns true when an entry exists. data is empty for a "cannot decode" marker.</summary>
+    /// <summary>Returns true for a cached thumbnail matching the file metadata.</summary>
     public bool TryGet(string name, long mtime, long size, out byte[] data)
     {
         CacheEntry e;
@@ -147,7 +148,6 @@ sealed class FolderStore : IDisposable
                 return false;
             }
         }
-        if (e.Length == 0) { data = Array.Empty<byte>(); return true; }
         var buf = new byte[e.Length];
         int n = RandomAccess.Read(dat, buf, e.Offset);
         if (n != e.Length) { data = null; return false; }
@@ -160,9 +160,10 @@ sealed class FolderStore : IDisposable
         lock (gate) map.Remove(name);
     }
 
-    /// <summary>Stores a thumbnail (or an empty "failed" marker). Returns false if an up-to-date entry already existed.</summary>
+    /// <summary>Only successful decodes belong in the persistent cache.</summary>
     public bool Put(string name, long mtime, long size, byte[] data)
     {
+        if (data.Length == 0) return false;
         lock (gate)
         {
             if (map.TryGetValue(name, out var old) && old.Mtime == mtime && old.Size == size) return false;

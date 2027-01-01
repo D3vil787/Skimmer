@@ -48,6 +48,7 @@ sealed class FolderSession : IDisposable
     readonly object reqLock = new();
     readonly Stack<int> requests = new();      // file index >= 0, folder k encoded as -(k+1)
     readonly HashSet<int> inflight = new();
+    readonly ThumbnailRetries retries = new();
     readonly SemaphoreSlim wake = new(0);
     readonly ConcurrentQueue<ThumbResult> ready = new();
     Thread[] workers;
@@ -245,6 +246,12 @@ sealed class FolderSession : IDisposable
                         break;
                     }
                 }
+                if (!requested && retries.TryTake(Environment.TickCount64, out int retry))
+                {
+                    key = retry;
+                    requested = true;
+                    inflight.Add(key);
+                }
             }
 
             if (!requested)
@@ -255,6 +262,8 @@ sealed class FolderSession : IDisposable
                     try { wake.Wait(300, ct); } catch (OperationCanceledException) { break; }
                     continue;
                 }
+                lock (reqLock)
+                    if (!inflight.Add(key)) continue;
             }
 
             try
@@ -265,7 +274,7 @@ sealed class FolderSession : IDisposable
             catch { }
             finally
             {
-                if (requested) lock (reqLock) inflight.Remove(key);
+                lock (reqLock) inflight.Remove(key);
             }
         }
     }
@@ -289,11 +298,6 @@ sealed class FolderSession : IDisposable
         if (Store.TryGet(f.Name, f.Mtime, f.Size, out var data))
         {
             if (!visible) return;                       // background pass only creates what is missing
-            if (data.Length == 0)
-            {
-                ready.Enqueue(new ThumbResult { GridIndex = g, Failed = true });
-                return;
-            }
             try
             {
                 ready.Enqueue(new ThumbResult { GridIndex = g, Bmp = ImageLoader.BitmapFromJpeg(data) });
@@ -302,6 +306,14 @@ sealed class FolderSession : IDisposable
             catch
             {
                 Store.Remove(f.Name);                   // damaged entry: regenerate
+            }
+        }
+        lock (reqLock)
+        {
+            if (retries.Waiting(i))
+            {
+                if (visible) ready.Enqueue(new ThumbResult { GridIndex = g, Failed = true });
+                return;
             }
         }
         Generate(i, visible);
@@ -315,8 +327,16 @@ sealed class FolderSession : IDisposable
         try { data = ImageLoader.CreateThumbJpeg(f.FullPath); }
         catch { data = Array.Empty<byte>(); }
 
-        try { if (Store.Put(f.Name, f.Mtime, f.Size, data)) Interlocked.Increment(ref done); }
-        catch { }
+        if (data.Length == 0)
+        {
+            lock (reqLock)
+                if (retries.Fail(i, Environment.TickCount64)) Interlocked.Increment(ref done);
+        }
+        else
+        {
+            try { if (Store.Put(f.Name, f.Mtime, f.Size, data)) Interlocked.Increment(ref done); }
+            catch { }
+        }
 
         if (visible || (i >= visFirst && i <= visLast))
         {
@@ -438,5 +458,35 @@ sealed class FolderSession : IDisposable
         try { Store.Flush(); } catch { }
         StoreManager.Release(Store);
         while (ready.TryDequeue(out var r)) r.Bmp?.Dispose();
+    }
+}
+
+// Accessed under reqLock. Delays never occupy a decoder thread.
+sealed class ThumbnailRetries
+{
+    readonly PriorityQueue<int, long> queue = new();
+    readonly Dictionary<int, int> attempts = new();
+    readonly HashSet<int> waiting = new();
+    static readonly int[] delays = [2000, 10000, 60000];
+
+    public bool Waiting(int index) => waiting.Contains(index);
+
+    // True once the last attempt has failed.
+    public bool Fail(int index, long now)
+    {
+        int n = attempts.GetValueOrDefault(index);
+        waiting.Add(index);
+        if (n >= delays.Length) return true;
+        attempts[index] = n + 1;
+        queue.Enqueue(index, now + delays[n]);
+        return false;
+    }
+
+    public bool TryTake(long now, out int index)
+    {
+        if (!queue.TryPeek(out index, out long due) || now < due) return false;
+        queue.Dequeue();
+        waiting.Remove(index);
+        return true;
     }
 }

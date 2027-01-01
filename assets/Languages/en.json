@@ -30,6 +30,7 @@
   "status.selected": "Selected: {0}",
   "upd.available": "Version {0} is available",
   "upd.header": "Version {0} is available (you have {1})",
+  "upd.installed": "installed",
   "upd.install": "Install and restart",
   "upd.open": "Open download page",
   "upd.later": "Later",
