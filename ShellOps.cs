@@ -33,7 +33,7 @@ static class ShellOps
     /// permanent = true: Skimmer asks first ("No" is the default button).
     /// Returns true when the operation was not cancelled.
     /// </summary>
-    public static bool Delete(IWin32Window owner, IReadOnlyCollection<string> paths, bool permanent)
+    public static bool Delete(IWin32Window owner, IReadOnlyCollection<string> paths, bool permanent, Func<bool> validate = null)
     {
         if (paths.Count == 0) return false;
 
@@ -43,6 +43,7 @@ static class ShellOps
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return false;
 
+        if (validate != null && !validate()) return false;
         var op = new SHFILEOPSTRUCT
         {
             hwnd = owner?.Handle ?? IntPtr.Zero,

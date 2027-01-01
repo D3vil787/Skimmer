@@ -10,6 +10,17 @@ sealed class FileEntry
     public string FullPath;
     public long Size;
     public long Mtime;   // LastWriteTimeUtc ticks
+    public bool SameVersion(FileEntry other) => Size == other.Size && Mtime == other.Mtime;
+    public bool MatchesDisk()
+    {
+        try
+        {
+            var f = new FileInfo(FullPath);
+            return f.Exists && f.Length == Size && f.LastWriteTimeUtc.Ticks == Mtime;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
     public DateTime Modified => new DateTime(Mtime, DateTimeKind.Utc).ToLocalTime();
 }
 

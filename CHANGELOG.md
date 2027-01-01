@@ -2,6 +2,13 @@
 
 ## Русский
 
+### 0.10.0
+
+- Новые снимки доступны для листания в полноэкранном режиме. При обновлении сохраняются текущий кадр, масштаб и положение увеличенной фотографии.
+- Сетка сохраняет выделение и вертикальное положение видимой фотографии. Перестроение откладывается на время выделения рамкой и перетаскивания ползунка.
+- В настройках можно добавлять новые снимки в конец списка и включить счётчик поступлений. По умолчанию сохраняется выбранная сортировка, счётчик скрыт.
+- Перед удалением Skimmer проверяет размер и время изменения файла.
+
 ### 0.9.0
 
 - При небольших изменениях Skimmer читает сведения только о затронутых фотографиях. При массовых изменениях и сбоях наблюдения папка проверяется целиком.
@@ -85,6 +92,13 @@ Skimmer запоминает ширину дерева папок с учёто�
 Первый выпуск: дерево папок, сетка миниатюр, дисковый кэш и полноэкранный просмотр.
 
 ## English
+
+### 0.10.0
+
+- New photos are available in full-screen view without losing the current frame, zoom or pan position.
+- Grid updates retain selection and the vertical position of a visible photo. Refresh waits for selection and scrollbar drags to finish.
+- Optional append mode and new photo counter. Existing sorting remains the default and the counter starts hidden.
+- Skimmer checks file size and modification time before deletion.
 
 ### 0.9.0
 

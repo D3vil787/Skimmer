@@ -104,6 +104,7 @@ sealed class ThumbGrid : Control, IThemeAware
     }
 
     public int SelectedCount => selection.Count;
+    public bool Interacting => banding || vsb.Capture;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int TileSize
@@ -163,7 +164,7 @@ sealed class ThumbGrid : Control, IThemeAware
     /// keeps scroll position, selection and already decoded thumbnails (matched by name).
     /// preferFocusName: select this item instead (e.g. the neighbour of deleted files).
     /// </summary>
-    public void SwapSession(FolderSession ns, string preferFocusName = null)
+    public void SwapSession(FolderSession ns, FolderChanges changes, string preferFocusName = null)
     {
         EndBand();
         var old = session;
@@ -173,12 +174,15 @@ sealed class ThumbGrid : Control, IThemeAware
             return;
         }
 
-        var index = new Dictionary<string, int>(ns.ItemCount, StringComparer.OrdinalIgnoreCase);
-        for (int g = 0; g < ns.ItemCount; g++) index[ns.ItemName(g)] = g;
-
-        int Map(int gOld) =>
-            gOld >= 0 && gOld < old.ItemCount && index.TryGetValue(old.ItemName(gOld), out var g)
-            && old.IsFolder(gOld) == ns.IsFolder(g) ? g : -1;
+        var folders = new Dictionary<string, int>(ns.FolderCount, StringComparer.OrdinalIgnoreCase);
+        for (int g = 0; g < ns.FolderCount; g++) folders[ns.ItemName(g)] = g;
+        int Map(int g)
+        {
+            if (old.IsFolder(g)) return folders.GetValueOrDefault(old.ItemName(g), -1);
+            int i = changes.Map(old.FileIndex(g));
+            return i < 0 ? -1 : ns.GridIndexOfFile(i);
+        }
+        int targetScroll = AnchoredScroll(scroll, ClientSize.Height, cols, cellH, focus, old.ItemCount, Map);
 
         // thumbnails
         var items = lruList.ToList();
@@ -216,16 +220,41 @@ sealed class ThumbGrid : Control, IThemeAware
         }
         if (newFocus < 0 && ns.ItemCount > 0 && oldFocus >= 0)
         {
-            newFocus = Math.Min(oldFocus, ns.ItemCount - 1);    // focused item disappeared: stay at the same place
-            newSel.Add(newFocus);
+            newFocus = newSel.Count > 0 ? newSel[0] : Math.Min(oldFocus, ns.ItemCount - 1);
+            if (newSel.Count == 0 && !old.IsFolder(oldFocus) && ns.Files.Length > 0)
+                newFocus = ns.GridIndexOfFile(changes.Neighbour(old.FileIndex(oldFocus), ns.Files.Length));
+            if (newSel.Count == 0) newSel.Add(newFocus);
         }
         foreach (int g in newSel) selection.Add(g);
         focus = newFocus;
         anchor = newAnchor >= 0 ? newAnchor : newFocus;
 
-        RecalcLayout();          // keeps the scroll offset (clamped to the new size)
+        RecalcLayout();
+        SetScroll(targetScroll);
         Invalidate();
         SelectionChanged?.Invoke();
+    }
+
+    internal static int AnchoredScroll(int scroll, int height, int columns, int rowHeight, int focus,
+        int count, Func<int, int> map)
+    {
+        if (count == 0 || columns < 1 || rowHeight < 1) return scroll;
+        int first = Math.Min(count - 1, ((scroll + rowHeight - 1) / rowHeight) * columns);
+        int top = focus < 0 ? -rowHeight : focus / columns * rowHeight - scroll;
+        int anchor = top < height && top + rowHeight > 0 ? focus : first;
+        for (int offset = 0; offset < count; offset++)
+        {
+            int candidate = anchor + offset;
+            int mapped = candidate < count ? map(candidate) : -1;
+            if (mapped < 0 && offset > 0 && anchor >= offset)
+            {
+                candidate = anchor - offset;
+                mapped = map(candidate);
+            }
+            if (mapped >= 0)
+                return scroll + (mapped / columns - candidate / columns) * rowHeight;
+        }
+        return scroll;
     }
 
     /// <summary>Selects exactly one item.</summary>
