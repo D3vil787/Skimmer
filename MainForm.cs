@@ -655,6 +655,7 @@ sealed partial class MainForm : Form, IThemeAware
         var s = session;
         if (s == null || s.Files.Length == 0) return;
         using var v = new ViewerForm(s, fileIndex, Screen.FromControl(this), quick);
+        if (quick) v.SetQuickSource(grid.QuickSource(fileIndex));
         viewer = v;
         v.NewCount = arrivals.Count;
         v.RefreshRequested += RequestRescan;
