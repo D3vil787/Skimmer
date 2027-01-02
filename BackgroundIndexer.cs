@@ -7,38 +7,48 @@ namespace Skimmer;
 sealed class BackgroundIndexer
 {
     readonly Func<bool> activeFolderBusy;
-    readonly ManualResetEventSlim wake = new(false);
+    readonly AppSettings settings;
+    readonly Action afterBatch;
+    readonly AutoResetEvent wake = new(false);
+    readonly object gate = new();
     readonly Thread thread;
     volatile bool stop;
-    volatile bool restart;
-    volatile ArchivePass manual;
+    bool restart = true;
+    volatile ArchivePass current;
     ArchivePass running;
-    bool Interrupted => stop || (running != null ? running.Cancelled : restart);
-    public ArchivePass Manual => manual;
+    bool Interrupted => stop || running.Cancelled;
+    public ArchivePass Current => current;
 
-    public sealed class ArchivePass(string root)
+    public sealed class ArchivePass(string root, bool recurse = true, bool scheduled = false)
     {
         public readonly string Root = root;
+        public readonly bool Recurse = recurse;
+        public readonly bool Scheduled = scheduled;
         public readonly CancellationTokenSource Cancel = new();
         public bool Cancelled => Cancel.IsCancellationRequested;
         public volatile int Folders, Made, Failed;
         public volatile bool Finished;
     }
 
-    public void Prepare(string folder)
+    public bool StartFolder(string folder, bool recurse)
     {
-        if (manual is { Finished: false }) return;
-        manual = new ArchivePass(folder);
-        Reconfigure();
+        lock (gate)
+        {
+            if (stop || current is { Finished: false }) return false;
+            current = new ArchivePass(folder, recurse);
+            wake.Set();
+            return true;
+        }
     }
 
     public volatile string CurrentFolder = "";
-    public volatile bool Active;
     public long ThumbsMade;
 
-    public BackgroundIndexer(Func<bool> activeFolderBusy)
+    public BackgroundIndexer(Func<bool> activeFolderBusy, AppSettings settings = null, Action afterBatch = null)
     {
         this.activeFolderBusy = activeFolderBusy;
+        this.settings = settings ?? AppSettings.Current;
+        this.afterBatch = afterBatch ?? (() => CacheCleaner.Clean(this.settings));
         thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "Skimmer-indexer" };
     }
 
@@ -47,62 +57,79 @@ sealed class BackgroundIndexer
     /// <summary>Settings changed: begin a fresh pass.</summary>
     public void Reconfigure()
     {
-        restart = true;
-        wake.Set();
+        lock (gate)
+        {
+            restart = true;
+            if (current is { Scheduled: true, Finished: false }) current.Cancel.Cancel();
+            wake.Set();
+        }
     }
 
     public void Stop()
     {
-        stop = true;
-        manual?.Cancel.Cancel();
-        wake.Set();
+        lock (gate)
+        {
+            stop = true;
+            current?.Cancel.Cancel();
+            wake.Set();
+        }
         try { thread.Join(3000); } catch { }
     }
 
     void Run()
     {
+        var queue = new Queue<string>();
+        long nextScan = 0;
         while (!stop)
         {
-            restart = false;
-            wake.Reset();
-            if (manual is { Finished: false } pass)
+            ArchivePass pass;
+            int wait;
+            var s = settings;
+            lock (gate)
             {
-                RunOnce(pass);
-                CacheCleaner.Clean(AppSettings.Current);
+                if (stop) return;
+                if (restart)
+                {
+                    queue.Clear();
+                    nextScan = 0;
+                    restart = false;
+                }
+                // An explicit run takes priority without changing the schedule.
+                pass = current is { Finished: false } ? current : null;
+                if (pass == null && s.BackgroundIndexing)
+                {
+                    if (queue.Count == 0 && Environment.TickCount64 >= nextScan)
+                        foreach (string root in s.IndexFolders) queue.Enqueue(root);
+                    if (queue.TryDequeue(out var rootPath))
+                        current = pass = new ArchivePass(rootPath, s.IndexSubfolders, scheduled: true);
+                }
+                wait = !s.BackgroundIndexing || s.IndexFolders.Count == 0
+                    ? Timeout.Infinite : (int)Math.Clamp(nextScan - Environment.TickCount64, 0, int.MaxValue);
+            }
+            if (pass == null)
+            {
+                wake.WaitOne(wait);
                 continue;
             }
-            var s = AppSettings.Current;
-            var roots = s.IndexFolders.ToArray();
-
-            if (s.BackgroundIndexing && roots.Length > 0)
+            RunOnce(pass);
+            if (pass.Scheduled)
             {
-                foreach (var root in roots)
-                {
-                    if (stop || restart) break;
-                    try { ScanRoot(root, s.IndexSubfolders); } catch { }
-                }
-                CacheCleaner.Clean(s);
+                if (pass.Cancelled) queue.Clear();
+                if (queue.Count == 0)
+                    nextScan = Environment.TickCount64 + Math.Clamp(s.RescanMinutes, 1, 24 * 60) * 60000L;
             }
-            Active = false;
-            CurrentFolder = "";
-
-            if (stop) break;
-            if (restart) continue;
-
-            int minutes = s.BackgroundIndexing && roots.Length > 0 ? Math.Clamp(s.RescanMinutes, 1, 24 * 60) : 1;
-            wake.Wait(TimeSpan.FromMinutes(minutes));
+            if (!stop && queue.Count == 0) afterBatch();
         }
     }
 
     internal void RunOnce(ArchivePass pass)
     {
         running = pass;
-        try { ScanRoot(pass.Root, true); }
+        try { ScanRoot(pass.Root, pass.Recurse); }
         catch (OperationCanceledException) { }
         catch { pass.Failed++; }
         finally
         {
-            Active = false;
             CurrentFolder = "";
             running = null;
             pass.Finished = true;
@@ -112,12 +139,12 @@ sealed class BackgroundIndexer
     void ScanRoot(string root, bool recurse)
     {
         if (Interrupted) return;
-        if (!Directory.Exists(root)) { if (running != null) running.Failed++; return; }
+        if (!Directory.Exists(root)) { running.Failed++; return; }
         var stack = new Stack<string>();
         stack.Push(root);
         var dirOpts = new EnumerationOptions
         {
-            IgnoreInaccessible = running == null,
+            IgnoreInaccessible = false,
             AttributesToSkip = FileAttributes.Hidden | FileAttributes.System
         };
 
@@ -127,8 +154,8 @@ sealed class BackgroundIndexer
             CurrentFolder = dir;
             try { IndexFolder(dir); }
             catch (OperationCanceledException) { return; }
-            catch { if (running != null) running.Failed++; }
-            if (running != null && !Interrupted) running.Folders++;
+            catch { running.Failed++; }
+            if (!Interrupted) running.Folders++;
 
             if (!recurse || Interrupted) continue;
             try
@@ -141,7 +168,7 @@ sealed class BackgroundIndexer
                     stack.Push(sub.FullName);
                 }
             }
-            catch { if (running != null) running.Failed++; }
+            catch { running.Failed++; }
         }
     }
 
@@ -156,7 +183,7 @@ sealed class BackgroundIndexer
         WaitWhileUserBusy();
         if (Interrupted) return;
 
-        var files = FolderSession.ListFiles(dir, running?.Cancel.Token ?? default, running != null);
+        var files = FolderSession.ListFiles(dir, running.Cancel.Token, strict: true);
         if (files.Length == 0) return;
 
         var store = StoreManager.Acquire(dir);
@@ -171,19 +198,16 @@ sealed class BackgroundIndexer
                 if (Interrupted) break;
                 if (store.Has(f.Name, f.Mtime, f.Size)) continue;
 
-                Active = true;
-                CurrentFolder = dir;
-
                 try
                 {
                     var data = ImageLoader.CreateThumbJpeg(f.FullPath);
                     if (store.Put(f.Name, f.Mtime, f.Size, data))
                     {
                         Interlocked.Increment(ref ThumbsMade);
-                        if (running != null) running.Made++;
+                        running.Made++;
                     }
                 }
-                catch { if (running != null) running.Failed++; }
+                catch { running.Failed++; }
             }
             store.Flush();
         }

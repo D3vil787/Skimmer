@@ -29,7 +29,12 @@ sealed class SettingsForm : Form, IThemeAware
     readonly ThemeSettingsStore themeStore = new();
 
     readonly CheckBox chkBg = new();
-    readonly ListBox lstFolders = new();
+    readonly ListView lstFolders = new()
+    {
+        View = View.Details, MultiSelect = false, FullRowSelect = true, HideSelection = false,
+        ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+        BorderStyle = BorderStyle.FixedSingle, Dock = DockStyle.Fill, Height = 122
+    };
     readonly CheckBox chkSub = new();
     readonly NumericUpDown numRescan = new();
     readonly NumericUpDown numAge = new();
@@ -99,65 +104,96 @@ sealed class SettingsForm : Form, IThemeAware
 
         // ---------------- 1. program-specific: background indexing
         var gIdx = Section(content, Lang.Get("set.group.indexing"));
-        chkBg.Text = Lang.Get("set.bg.enable");
-        chkBg.AutoSize = true;
-        chkBg.Checked = s.BackgroundIndexing;
-        Span(gIdx, chkBg);
-
-        lstFolders.Height = 96;
-        lstFolders.Dock = DockStyle.Fill;
-        lstFolders.BorderStyle = BorderStyle.FixedSingle;
-        lstFolders.IntegralHeight = false;
-        foreach (var f in s.IndexFolders) lstFolders.Items.Add(f);
-        var folderButtons = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        var btnAdd = UiStyle.Button(Lang.Get("set.add"), (_, _) => AddFolder());
-        var btnRemove = UiStyle.Button(Lang.Get("set.remove"), (_, _) =>
+        lstFolders.Columns.Add(Lang.Get("cache.path"), 360);
+        lstFolders.Columns.Add(Lang.Get("index.mode"), 135);
+        lstFolders.Resize += (_, _) => lstFolders.Columns[0].Width = Math.Max(150,
+            lstFolders.ClientSize.Width - lstFolders.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 4);
+        foreach (var path in s.IndexFolders) AddIndexRow(path, true);
+        foreach (var path in s.OneTimeFolders) AddIndexRow(path, false);
+        Span(gIdx, lstFolders);
+        ListViewItem Selected() => lstFolders.SelectedItems.Count == 0 ? null : lstFolders.SelectedItems[0];
+        var mode = new ComboBox { AccessibleName = Lang.Get("index.mode") };
+        Combo(mode, Lang.Get("index.recurring"), Lang.Get("index.once"));
+        Field(gIdx, Lang.Get("index.mode"), mode);
+        var add = UiStyle.Button(Lang.Get("set.add"), (_, _) => AddFolder());
+        var remove = UiStyle.Button(Lang.Get("set.remove"), (_, _) =>
         {
-            if (lstFolders.SelectedIndex >= 0) lstFolders.Items.RemoveAt(lstFolders.SelectedIndex);
+            if (Selected() is not { } item) return;
+            int i = item.Index;
+            item.Remove();
+            if (lstFolders.Items.Count > 0) lstFolders.Items[Math.Min(i, lstFolders.Items.Count - 1)].Selected = true;
         });
-        btnAdd.Margin = new Padding(8, 0, 0, 8);
-        btnRemove.Margin = new Padding(8, 0, 0, 0);
-        folderButtons.Controls.AddRange(new Control[] { btnAdd, btnRemove });
-        var folderRow = Row(lstFolders, folderButtons);
-        Span(gIdx, folderRow);
-
+        var start = UiStyle.Button(Lang.Get("index.start"));
+        var stop = UiStyle.Button(Lang.Get("cache.stop"));
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Fill };
+        add.Margin = Padding.Empty;
+        actions.Controls.AddRange([add, remove, start, stop]);
+        Span(gIdx, actions);
         chkSub.Text = Lang.Get("set.sub");
         chkSub.AutoSize = true;
         chkSub.Checked = s.IndexSubfolders;
         Span(gIdx, chkSub);
+        chkBg.Text = Lang.Get("set.bg.enable");
+        chkBg.AutoSize = true;
+        chkBg.Checked = s.BackgroundIndexing;
+        Span(gIdx, chkBg);
         Field(gIdx, Lang.Get("set.rescan"), Num(numRescan, 1, 24 * 60, s.RescanMinutes));
+        numRescan.Enabled = chkBg.Checked;
+        chkBg.CheckedChanged += (_, _) => numRescan.Enabled = chkBg.Checked;
         Span(gIdx, UiStyle.Hint(Lang.Get("set.bg.hint"), ContentWidth));
-        var prepare = UiStyle.Button(Lang.Get("cache.prepare"), (_, _) =>
-        {
-            using var picker = new FolderBrowserDialog { Description = Lang.Get("cache.prepare"), UseDescriptionForTitle = true };
-            if (lstFolders.SelectedItem is string root) picker.SelectedPath = root;
-            if (picker.ShowDialog(this) == DialogResult.OK) indexer.Prepare(picker.SelectedPath);
-        });
-        var stop = UiStyle.Button(Lang.Get("cache.stop"), (_, _) => indexer.Manual?.Cancel.Cancel());
-        var passButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        passButtons.Controls.AddRange([prepare, stop]);
-        Span(gIdx, passButtons);
-        var progress = UiStyle.Hint(Lang.Get("cache.prepareHint"), ContentWidth);
+        var progress = UiStyle.Hint("", ContentWidth);
         Span(gIdx, progress);
         var poll = new System.Windows.Forms.Timer { Interval = 400 };
-        var lastFinished = indexer.Manual is { Finished: true } initial ? initial : null;
+        var lastFinished = indexer.Current is { Finished: true } initial ? initial : null;
         void UpdatePass()
         {
-            var pass = indexer.Manual;
-            prepare.Enabled = pass == null || pass.Finished;
-            stop.Enabled = !prepare.Enabled && !pass.Cancelled;
+            var pass = indexer.Current;
+            bool busy = pass is { Finished: false };
+            start.Enabled = Selected() != null && !busy;
+            stop.Enabled = busy && !pass.Cancelled;
             if (pass == null) return;
             if (pass.Finished && pass != lastFinished)
             {
                 lastFinished = pass;
                 RefreshSummary();
             }
-            string state = pass.Cancelled ? "cache.cancelled" : pass.Finished ? "cache.done" : "cache.running";
+            string state = pass.Cancelled ? (pass.Finished ? "cache.cancelled" : "index.stopping") :
+                pass.Finished ? "cache.done" : "cache.running";
             progress.Text = Lang.Get(state) + " " + Lang.Format("cache.progress", pass.Folders, pass.Made, pass.Failed)
                 + Environment.NewLine + pass.Root;
         }
+        void UpdateSelection()
+        {
+            var row = Selected();
+            mode.Enabled = remove.Enabled = row != null;
+            mode.SelectedIndex = row == null ? -1 : (bool)row.Tag ? 0 : 1;
+            UpdatePass();
+        }
+        lstFolders.SelectedIndexChanged += (_, _) => UpdateSelection();
+        start.Click += (_, _) =>
+        {
+            if (Selected() is { } row) indexer.StartFolder(row.Text, chkSub.Checked);
+            UpdatePass();
+        };
+        stop.Click += (_, _) =>
+        {
+            if (indexer.Current is { Finished: false } pass) pass.Cancel.Cancel();
+            UpdatePass();
+        };
+        mode.SelectionChangeCommitted += (_, _) =>
+        {
+            if (Selected() is not { } row) return;
+            row.Tag = mode.SelectedIndex == 0;
+            row.SubItems[1].Text = mode.SelectedItem.ToString();
+        };
         poll.Tick += (_, _) => UpdatePass();
-        Shown += (_, _) => { UpdatePass(); poll.Start(); RefreshSummary(); };
+        Shown += (_, _) =>
+        {
+            if (lstFolders.Items.Count > 0) lstFolders.Items[0].Selected = true;
+            UpdateSelection();
+            poll.Start();
+            RefreshSummary();
+        };
         Disposed += (_, _) => poll.Dispose();
 
         var live = Section(content, Lang.Get("set.live"));
@@ -339,7 +375,7 @@ sealed class SettingsForm : Form, IThemeAware
     {
         foreach (Control c in root.Controls)
         {
-            if (c is ListBox or NumericUpDown or ComboBox or TextBoxBase) continue;
+            if (c is ListBox or ListView or NumericUpDown or ComboBox or TextBoxBase) continue;
             c.MouseWheel += ScrollGroups;
             HookWheel(c);
         }
@@ -542,10 +578,21 @@ sealed class SettingsForm : Form, IThemeAware
     {
         using var dlg = new FolderBrowserDialog { Description = Lang.Get("set.folderdlg"), UseDescriptionForTitle = true };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        string p = dlg.SelectedPath;
-        foreach (var it in lstFolders.Items)
-            if (string.Equals((string)it, p, StringComparison.OrdinalIgnoreCase)) return;
-        lstFolders.Items.Add(p);
+        var row = AddIndexRow(dlg.SelectedPath, false);
+        if (row == null) return;
+        row.Selected = row.Focused = true;
+        row.EnsureVisible();
+        lstFolders.Focus();
+    }
+
+    ListViewItem AddIndexRow(string path, bool recurring)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        foreach (ListViewItem row in lstFolders.Items)
+            if (string.Equals(Path.TrimEndingDirectorySeparator(row.Text), Path.TrimEndingDirectorySeparator(path),
+                StringComparison.OrdinalIgnoreCase)) return row;
+        return lstFolders.Items.Add(new ListViewItem(new[] { path, Lang.Get(recurring ? "index.recurring" : "index.once") })
+            { Tag = recurring, ToolTipText = path });
     }
 
     async void OnCheckNow()
@@ -608,7 +655,9 @@ sealed class SettingsForm : Form, IThemeAware
         s.CacheMaxAgeDays = (int)numAge.Value;
         s.CacheMaxSizeMB = (int)numSize.Value;
         s.Language = cmbLang.SelectedIndex == 1 ? "ru" : cmbLang.SelectedIndex == 2 ? "en" : "auto";
-        s.IndexFolders = lstFolders.Items.Cast<string>().ToList();
+        var rows = lstFolders.Items.Cast<ListViewItem>();
+        s.IndexFolders = rows.Where(row => (bool)row.Tag).Select(row => row.Text).ToList();
+        s.OneTimeFolders = rows.Where(row => !(bool)row.Tag).Select(row => row.Text).ToList();
         s.Save();
 
         var theme = Chosen();

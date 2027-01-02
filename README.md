@@ -31,7 +31,7 @@ New photos become available while viewing full-screen without changing the curre
 - **Live updates** – new, deleted, renamed or rewritten photos show up by themselves (a file still being copied gets its thumbnail once it is complete); scroll position and selection stay put.
 - **Virtual grid** – only visible tiles and nearby previews need to be rendered. Listing and sorting still depend on folder size.
 - **Instant thumbnails from a persistent cache** – open a folder a second time and all previews are already there.
-- **Background indexing** – while the app is running it can index folders you choose in *Settings* (with subfolders) and re-scan them periodically, so your cameras' / photo archive folders are always ready.
+- **Photo indexing** – one folder list for one-time thumbnail preparation and recurring scans.
 - **Full-screen viewer** – double-click or `Enter`. Neighbouring photos are pre-decoded, a cached thumbnail is shown immediately, so paging with the arrow keys feels instant.
 - **EXIF orientation**, natural sorting (`img2` before `img10`), sort by name / date / size.
 - **Portable** – settings (`Skimmer.settings.json`, `theme-settings.json`, `update-state.json`) and cache (`SkimmerCache\`) live next to `Skimmer.exe`. If that folder is read-only, `%LOCALAPPDATA%\Skimmer` is used.
@@ -98,7 +98,14 @@ place and restarts. Settings and cache are kept. If the program folder is read-o
 
 ## How the cache works
 
-**Settings → Background indexing → Prepare archive…** prepares thumbnails once for a folder and its subfolders. You can close Settings, keep browsing and return to check progress or stop the job. Completed thumbnails are kept. Hidden and system subfolders, directory links and junctions are skipped. The grid still shows one folder at a time. The archive is not added to the schedule.
+In **Settings → Photo indexing**, add a folder or select a row and choose a mode:
+
+- **Recurring** — when automatic scans are enabled, Skimmer prepares thumbnails at startup and repeats at the specified interval. Existing scheduled folders keep this mode.
+- **One-time** — the default for new folders. The path is saved and you trigger each run with **Start**.
+
+**Start** immediately processes the selected folder in either mode. **Stop** interrupts the current pass and keeps completed thumbnails. After stopping a scheduled pass, the next scan runs on schedule. **OK** saves the list and settings. Removing a row keeps the files and cache.
+
+**Include subfolders** applies to both modes. Scanning a parent includes its subfolders even if listed separately. Hidden and system subfolders, directory links and junctions are skipped. The grid still shows one folder at a time.
 
 **Settings → Data and cache → Manage cache** lists folders by size with thumbnail counts and last use. Select rows with `Ctrl` or `Shift` to clear specific folders, or use Clear all. Remove stale checks all accessible folders by filename, modification time and file size. Disconnected or unreadable folders are skipped. Cleanup takes effect upon confirmation and keeps the originals. Thumbnails for the open folder are rebuilt after leaving Settings.
 

@@ -1016,6 +1016,9 @@ sealed partial class MainForm : Form, IThemeAware
         bool localView = AppSettings.Current.FolderView;
         bool append = AppSettings.Current.AppendNewPhotos;
         bool count = AppSettings.Current.ShowNewPhotoCount;
+        var previous = AppSettings.Current;
+        var schedule = (previous.BackgroundIndexing, previous.IndexSubfolders, previous.RescanMinutes);
+        var roots = previous.IndexFolders;
         cacheCleared = false;
         using var dlg = new SettingsForm(ClearCacheNow, () => UpdateService.CheckAsync(), indexer);
         var result = dlg.ShowDialog(this);
@@ -1034,7 +1037,9 @@ sealed partial class MainForm : Form, IThemeAware
             if (append != options.AppendNewPhotos) RequestRescan();
             BuildTree();
             if (currentPath != null) SyncTree(currentPath);
-            indexer.Reconfigure();
+            if (schedule != (options.BackgroundIndexing, options.IndexSubfolders, options.RescanMinutes)
+                || !roots.SequenceEqual(options.IndexFolders, StringComparer.OrdinalIgnoreCase))
+                indexer.Reconfigure();
             _ = Task.Run(() => CacheCleaner.Clean(AppSettings.Current));
         }
         if (cacheCleared && currentPath != null)
@@ -1154,13 +1159,13 @@ sealed partial class MainForm : Form, IThemeAware
         {
             mid = Lang.Format("status.index", Math.Min(s.Done, s.MissingAtOpen), s.MissingAtOpen);
         }
-        else if (indexer.Manual is { Finished: false } pass)
-            mid = Lang.Format("cache.progress", pass.Folders, pass.Made, pass.Failed);
-        else if (indexer.Active)
+        else if (indexer.Current is { Finished: false } pass)
         {
-            string folder = indexer.CurrentFolder ?? "";
+            string folder = indexer.CurrentFolder;
+            if (string.IsNullOrEmpty(folder)) folder = pass.Root;
             string name = Path.GetFileName(folder.TrimEnd('\\', '/'));
-            mid = Lang.Format("status.bg", string.IsNullOrEmpty(name) ? folder : name);
+            mid = Lang.Format("status.bg", string.IsNullOrEmpty(name) ? folder : name) + " · " +
+                Lang.Format("cache.progress", pass.Folders, pass.Made, pass.Failed);
         }
         else if (s != null && s.MissingAtOpen > 0)
         {

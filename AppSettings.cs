@@ -6,6 +6,9 @@ sealed class AppSettings
 {
     // Background indexing
     public List<string> IndexFolders { get; set; } = new();
+    // Keep the original schedule separate so older installations never
+    // interpret a saved one-time folder as a recurring job.
+    public List<string> OneTimeFolders { get; set; } = new();
     public bool BackgroundIndexing { get; set; } = true;
     public bool IndexSubfolders { get; set; } = true;
     public int RescanMinutes { get; set; } = 30;
@@ -57,6 +60,7 @@ sealed class AppSettings
                 if (s != null)
                 {
                     s.IndexFolders ??= new List<string>();
+                    s.OneTimeFolders ??= new List<string>();
                     return s;
                 }
             }
