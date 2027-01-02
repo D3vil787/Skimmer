@@ -123,10 +123,10 @@ public class ViewerTests
                 Wheel(120);
                 Tick(.016);
                 double first = Read("zoom");
-                Assert.InRange(first, .667, .799);
+                Assert.InRange(first, 2d / 3 + .00001, .67);
                 Wheel(240);
                 Assert.Equal(first, Read("zoom"));
-                Assert.Equal(1.152, Read("targetZoom"), 6);
+                Assert.Equal(2d / 3 * Math.Pow(1.12, 3), Read("targetZoom"), 6);
                 Tick(.03);
                 Assert.Equal(180, (120 - Read("panX")) / Read("zoom"), 6);
                 Wheel(12000);
@@ -143,7 +143,7 @@ public class ViewerTests
     });
 
     [Fact]
-    public void WheelMotionKeepsMomentumAndReversesWithoutOvershoot()
+    public void ToggleZoomReversesWithoutOvershoot()
     {
         double speed = 0;
         double first = ViewerForm.StepScale(0.95, 1.14, ref speed, .016);
@@ -154,6 +154,47 @@ public class ViewerTests
         Assert.InRange(ViewerForm.StepScale(next, .8, ref speed, .016), .801, next - .001);
         Assert.Equal(.8, ViewerForm.StepScale(next, .8, ref speed, .5));
         Assert.Equal(-.25, ViewerForm.AnchorPan(0, 1, 1.25, 1200, 1000));
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(100)]
+    [InlineData(120)]
+    [InlineData(160)]
+    [InlineData(180)]
+    public void SteadyWheelDoesNotBrakeBetweenNotches(int intervalMs)
+    {
+        var motion = new WheelMotion();
+        double scale = .5, goal = scale;
+        var speeds = new List<double>();
+        for (int ms = 0; ms < 1200; ms++)
+        {
+            if (ms % intervalMs == 0) goal = motion.Push(scale, goal, .5, 120);
+            double next = motion.Advance(goal, .001);
+            Assert.InRange(next, scale, goal);
+            if (ms >= 350) speeds.Add(Math.Log(next / scale));
+            scale = next;
+        }
+        Assert.True(speeds.Min() > speeds.Max() * .89);
+        Assert.Equal(goal, motion.Advance(goal, .35));
+        Assert.False(motion.Active);
+    }
+
+    [Fact]
+    public void WheelReversesAtVisibleScaleAndPreservesFractionalInput()
+    {
+        var motion = new WheelMotion();
+        double goal = motion.Push(1, 1, .5, 240);
+        double current = motion.Advance(goal, .08);
+        goal = motion.Push(current, goal, .5, -30);
+        Assert.Equal(current / Math.Pow(1.12, .25), goal, 10);
+        Assert.Equal(current, motion.Advance(goal, 0), 10);
+        Assert.InRange(motion.Advance(goal, .02), goal, current - .000001);
+        Assert.Equal(goal, motion.Advance(goal, .4));
+        for (int i = 0; i < 4; i++) goal = motion.Push(1, i == 0 ? 1 : goal, .5, 30);
+        Assert.Equal(1.12, goal, 10);
+        motion.Reset();
+        Assert.False(motion.Active);
     }
 
     [Fact]

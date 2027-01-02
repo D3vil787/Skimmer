@@ -16,6 +16,7 @@ sealed partial class ViewerForm
     double reveal;
     bool retracting;
     double targetZoom, targetX, targetY, velocity;
+    readonly WheelMotion wheel = new();
     bool zooming;
 
     public void SetQuickSource((Rectangle Bounds, Bitmap Preview) source)
@@ -113,8 +114,9 @@ sealed partial class ViewerForm
     double FitScale(LoadedImage image) => Math.Min((double)ClientSize.Width / image.OrigW,
         (double)ClientSize.Height / image.OrigH);
 
-    void AnimateZoom(double scale, double x, double y)
+    void AnimateZoom(double scale, double x, double y, bool fromWheel = false)
     {
+        if (!fromWheel) wheel.Reset();
         targetZoom = scale;
         targetX = x;
         targetY = y;
@@ -129,14 +131,13 @@ sealed partial class ViewerForm
             Invalidate();
             return;
         }
-        if (!zooming) velocity = 0;
+        if (!zooming || fromWheel) velocity = 0;
         if (zoom == 0) zoom = FitScale(image);
         zooming = true;
         StartAnimation();
     }
 
-    // Exact critically damped motion in log scale. Keep momentum across wheel
-    // events, discarding it on reversal and limiting it to avoid overshoot.
+    // Critically damped motion for Z and middle-click.
     internal static double StepScale(double current, double goal, ref double speed, double seconds)
     {
         const double rate = 36;
@@ -152,11 +153,12 @@ sealed partial class ViewerForm
     {
         var image = full ?? cache.GetValueOrDefault(index);
         double goal = targetZoom == 0 ? FitScale(image) : targetZoom;
-        double next = StepScale(zoom, goal, ref velocity, seconds);
+        double next = wheel.Active ? wheel.Advance(goal, seconds) : StepScale(zoom, goal, ref velocity, seconds);
         double fraction = next == goal ? 1 : (next - zoom) / (goal - zoom);
         panX += (targetX - panX) * fraction;
         panY += (targetY - panY) * fraction;
         zooming = next != goal;
+        if (!zooming) wheel.Reset();
         zoom = zooming ? next : targetZoom;
     }
 
