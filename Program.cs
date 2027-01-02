@@ -16,6 +16,7 @@ static class Program
 
         UpdateService.CleanupLeftovers();
         InitTheme();
+        _ = Task.Run(MotionRenderer.WarmUp);
 
         string arg = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         System.Windows.Forms.Application.Run(new MainForm(arg));

@@ -5,7 +5,12 @@ namespace Skimmer;
 
 sealed partial class ViewerForm
 {
-    readonly System.Windows.Forms.Timer animation = new() { Interval = 8 };
+    MotionRenderer gpu;
+    bool software, animating;
+    bool useOriginal;
+    int generation;
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmFlush();
     long lastFrame;
     Rectangle origin;
     double reveal;
@@ -23,11 +28,54 @@ sealed partial class ViewerForm
         previewIndex = index;
     }
 
-    void StartAnimation()
+    static bool WaitForRefresh()
     {
-        if (animation.Enabled) return;
+        try { return DwmFlush() == 0; }
+        catch (DllNotFoundException) { return false; }
+    }
+
+    async void StartAnimation()
+    {
+        if (animating || closing || !IsHandleCreated) return;
+        animating = true;
+        // Keep detail on subsequent zooms when the original is already decoded.
+        // Limit the extra texture to 64 MiB; larger originals stay in system RAM.
+        useOriginal = full != null && (long)full.Bmp.Width * full.Bmp.Height <= 16 * 1024 * 1024;
+        int run = ++generation;
+        if (!software && gpu == null)
+        {
+            try { gpu = new MotionRenderer(Handle, ClientSize); }
+            catch (Exception) { software = true; }
+        }
         lastFrame = Stopwatch.GetTimestamp();
-        animation.Start();
+        // Only one pending refresh. Don't block the input thread waiting for
+        // the compositor or accumulate callbacks when painting runs late.
+        int fastTicks = 0;
+        while (animating && !closing && run == generation)
+        {
+            bool synced = await Task.Run(WaitForRefresh);
+            // Some remote desktops return immediately without a real vblank.
+            fastTicks = Stopwatch.GetElapsedTime(lastFrame).TotalMilliseconds < 1 ? fastTicks + 1 : 0;
+            if (!synced || fastTicks >= 2) await Task.Delay(8);
+            if (closing || !animating || run != generation) return;
+            AdvanceFrame();
+            if (!closing && animating) Update();
+        }
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        generation++;
+        animating = false;
+        gpu?.Dispose();
+        gpu = null;
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (zooming || retracting) StartAnimation();
     }
 
     void SetRetracting(bool value)
@@ -42,7 +90,6 @@ sealed partial class ViewerForm
 
     void AdvanceFrame()
     {
-        if (closing) { animation.Stop(); return; }
         long now = Stopwatch.GetTimestamp();
         double seconds = Stopwatch.GetElapsedTime(lastFrame, now).TotalSeconds;
         lastFrame = now;
@@ -51,15 +98,15 @@ sealed partial class ViewerForm
             // Wait for the first bitmap on a cold cache, but always allow release.
             if (!retracting && preview == null && !cache.ContainsKey(index) && !failed.Contains(index))
             {
-                animation.Stop();
+                animating = false;
                 return;
             }
             reveal = AdvanceReveal(reveal, retracting, seconds);
-            if (retracting && reveal == 0) { animation.Stop(); Close(); return; }
+            if (retracting && reveal == 0) { animating = false; Close(); return; }
             Opacity = 1 - Math.Pow(1 - reveal, 3);
         }
         if (zooming) AdvanceZoom(seconds);
-        if (!zooming && (!quick || reveal == 1 && !retracting)) animation.Stop();
+        if (!zooming && (!quick || reveal == 1 && !retracting)) animating = false;
         Invalidate();
     }
 
@@ -113,7 +160,7 @@ sealed partial class ViewerForm
         zoom = zooming ? next : targetZoom;
     }
 
-    void DrawFrame(Graphics g, Bitmap bmp, RectangleF rect, bool crisp)
+    RectangleF FrameBounds(RectangleF rect)
     {
         bool transition = quick && reveal < 1;
         if (transition)
@@ -126,6 +173,19 @@ sealed partial class ViewerForm
             rect = new RectangleF(x + (rect.X + rect.Width / 2 - x) * t - w / 2,
                 y + (rect.Y + rect.Height / 2 - y) * t - h / 2, w, h);
         }
+        return rect;
+    }
+
+    void DrawFrame(Graphics g, Bitmap bmp, RectangleF rect, bool crisp)
+    {
+        rect = FrameBounds(rect);
+        if (g == null)
+        {
+            using var bar = overlay && (!quick || reveal == 1) ? MotionOverlay() : null;
+            gpu.Draw(bmp, rect, bar, ClientSize.Height);
+            return;
+        }
+        bool transition = quick && reveal < 1;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         g.InterpolationMode = transition || zooming ? InterpolationMode.Bilinear
             : crisp ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;

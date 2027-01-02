@@ -2,6 +2,11 @@
 
 ## Русский
 
+### 0.11.2
+
+- Зум и быстрый просмотр по пробелу используют аппаратное ускорение Direct2D и синхронизируются с обновлением экрана через Windows. Это уменьшает рывки, особенно на больших экранах с высокой частотой обновления.
+- Если аппаратное ускорение недоступно, просмотрщик автоматически использует программную отрисовку.
+
 ### 0.11.1
 
 - Ctrl + колесо плавно меняет масштаб под курсором без остановки на 100%. Клавиша Z и средняя кнопка мыши плавно переключают между 100% и вписыванием в экран.
@@ -104,6 +109,11 @@ Skimmer запоминает ширину дерева папок с учёто�
 Первый выпуск: дерево папок, сетка миниатюр, дисковый кэш и полноэкранный просмотр.
 
 ## English
+
+### 0.11.2
+
+- Zoom and Space previews use Direct2D hardware acceleration and follow the Windows compositor's refresh cycle to reduce stutter, especially on high-resolution, high-refresh displays.
+- The viewer falls back to software rendering when hardware acceleration is unavailable.
 
 ### 0.11.1
 

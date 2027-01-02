@@ -7,6 +7,50 @@ namespace Skimmer.Tests;
 
 public class ViewerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RefreshLoopSettlesAndReleasesPendingFrames(bool software) => RunSta(() =>
+    {
+        var root = Directory.CreateTempSubdirectory("SkimmerRefresh-");
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "0.png"), "placeholder");
+            var session = FolderSession.Open(root.FullName, 0, false, default);
+            try
+            {
+                using var viewer = new ViewerForm(session, 0, Screen.PrimaryScreen!) { ClientSize = new Size(300, 200) };
+                _ = viewer.Handle;
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var type = typeof(ViewerForm);
+                var picture = new LoadedImage { Bmp = new Bitmap(600, 400), OrigW = 600, OrigH = 400 };
+                type.GetField("full", flags)!.SetValue(viewer, picture);
+                type.GetField("software", flags)!.SetValue(viewer, software);
+                void Zoom() => type.GetMethod("ToggleZoom", flags)!.Invoke(viewer, []);
+                bool Running() => (bool)type.GetField("animating", flags)!.GetValue(viewer)!;
+                Zoom();
+                Assert.True(Running());
+                var timer = Stopwatch.StartNew();
+                while (Running() && timer.ElapsedMilliseconds < 5000)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(1);
+                }
+                Assert.False(Running());
+                Assert.Equal(1d, type.GetField("zoom", flags)!.GetValue(viewer));
+                if (software) Assert.Null(type.GetField("gpu", flags)!.GetValue(viewer));
+                Zoom();
+                Assert.True(Running());
+                viewer.Dispose();
+                Application.DoEvents();
+                Assert.False(Running());
+                Assert.Null(type.GetField("gpu", flags)!.GetValue(viewer));
+            }
+            finally { session.DisposeSync(); }
+        }
+        finally { root.Delete(true); }
+    });
+
     [Fact]
     public Task QuickViewPaintsIntermediateFramesAndHandlesRepeatedSpace() => RunSta(() =>
     {
