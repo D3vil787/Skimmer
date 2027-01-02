@@ -774,7 +774,7 @@ sealed partial class MainForm : Form, IThemeAware
     void DeleteSelected(bool permanent)
     {
         var s = session;
-        if (s == null) return;
+        if (s == null || gridOperation) return;
         var sel = grid.SelectedIndices.Where(g => g >= 0 && g < s.ItemCount && !s.IsFolder(g)).ToList();
         if (sel.Count == 0) return;
 
@@ -785,9 +785,10 @@ sealed partial class MainForm : Form, IThemeAware
         if (keep < 0) for (int g = sel[0] - 1; g >= 0; g--) if (!set.Contains(g)) { keep = g; break; }
 
         gridOperation = true;
+        bool deleted;
         try
         {
-            ShellOps.Delete(this, sel.Select(s.ItemPath).ToList(), permanent, () =>
+            deleted = ShellOps.Delete(this, sel.Select(s.ItemPath).ToList(), permanent, () =>
             {
                 if (sel.All(i => s.Files[s.FileIndex(i)].MatchesDisk())) return true;
                 MessageBox.Show(this, Lang.Get("viewer.changed"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -796,7 +797,7 @@ sealed partial class MainForm : Form, IThemeAware
         }
         finally { gridOperation = false; }
         fileRevision++;
-        _ = SoftRefreshAsync(keep >= 0 ? s.ItemName(keep) : null);
+        _ = SoftRefreshAsync(deleted && keep >= 0 ? s.ItemName(keep) : null);
     }
 
     // ================================================================ live folder updates
@@ -1155,7 +1156,7 @@ sealed partial class MainForm : Form, IThemeAware
         if (s != null && watcher == null && !refreshing && Environment.TickCount64 >= nextWatchAttempt)
             Watch(s.Path, recovery: true);
         string mid = "";
-        if (s != null && s.MissingAtOpen > 0 && s.Done < s.MissingAtOpen)
+        if (s != null && s.MissingAtOpen > 0 && s.Done < s.MissingAtOpen && s.IsBusy)
         {
             mid = Lang.Format("status.index", Math.Min(s.Done, s.MissingAtOpen), s.MissingAtOpen);
         }
@@ -1296,5 +1297,9 @@ sealed partial class MainForm : Form, IThemeAware
         session = null;
         sess?.DisposeSync();   // flushes the cache index to disk
         indexer.Stop();
+        uiTimer.Dispose();
+        updTimer.Dispose();
+        fsTimer.Dispose();
+        tips.Dispose();
     }
 }

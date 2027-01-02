@@ -22,6 +22,7 @@ sealed class UpdateBanner : Panel, IThemeAware
 
     public UpdateBanner()
     {
+        Disposed += (_, _) => tips.Dispose();
         Dock = DockStyle.Top;
         Height = 46;
         Padding = new Padding(12, 6, 8, 6);

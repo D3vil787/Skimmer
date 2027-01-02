@@ -48,6 +48,8 @@ static class CacheCatalog
             {
                 if (!StoreManager.Exclusive(row.Key, () =>
                 {
+                    using var lease = FolderStore.TryLease(dir, row.Key);
+                    if (lease == null) { skipped++; return; }
                     string prefix = Path.Combine(dir, row.Key);
                     string[] paths = [prefix + ".dat", prefix + ".idx", prefix + ".dat.tmp", prefix + ".idx.tmp"];
                     long Size() => paths.Sum(p => File.Exists(p) ? new FileInfo(p).Length : 0L);

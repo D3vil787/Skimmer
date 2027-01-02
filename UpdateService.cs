@@ -175,7 +175,7 @@ static class UpdateService
         string expected = FindHash(sums, info.AssetName)
             ?? throw new InvalidOperationException($"SHA256SUMS.txt has no entry for {info.AssetName}");
 
-        string target = Environment.ProcessPath + ".new";
+        string target = Environment.ProcessPath + "." + Guid.NewGuid().ToString("N") + ".new";
         try
         {
             using (var resp = await http.GetAsync(info.AssetUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
@@ -183,7 +183,7 @@ static class UpdateService
                 resp.EnsureSuccessStatusCode();
                 long total = resp.Content.Headers.ContentLength ?? info.AssetSize;
                 using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                using var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
+                using var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920);
                 using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
                 var buf = new byte[81920];
@@ -260,7 +260,17 @@ static class UpdateService
         catch { }
     }
 
-    /// <summary>Deletes *.old / *.new left from a previous update (the old process may still be exiting, so retry).</summary>
+    internal static bool IsUpdateLeftover(string suffix, TimeSpan age)
+    {
+        if (suffix == ".old" || suffix == ".new") return true;
+        if (suffix.StartsWith(".old", StringComparison.Ordinal) && suffix.Length > 4)
+            return suffix.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0;
+        // A different Skimmer instance may still be installing a verified download.
+        return age >= TimeSpan.FromDays(1) && suffix.Length == 37 && suffix[0] == '.' &&
+            suffix.EndsWith(".new", StringComparison.Ordinal) && Guid.TryParseExact(suffix.AsSpan(1, 32), "N", out _);
+    }
+
+    /// <summary>Remove only Skimmer update files, leaving user-named backups alone.</summary>
     public static void CleanupLeftovers()
     {
         string exe = Environment.ProcessPath;
@@ -276,8 +286,11 @@ static class UpdateService
                 bool left = false;
                 try
                 {
-                    foreach (var f in Directory.GetFiles(dir, name + ".old*").Concat(Directory.GetFiles(dir, name + ".new")))
+                    foreach (var f in Directory.GetFiles(dir, name + ".*"))
                     {
+                        string item = Path.GetFileName(f);
+                        if (!item.StartsWith(name + ".", StringComparison.OrdinalIgnoreCase)
+                            || !IsUpdateLeftover(item[name.Length..], DateTime.UtcNow - File.GetLastWriteTimeUtc(f))) continue;
                         if (!TryDelete(f)) left = true;
                     }
                 }
