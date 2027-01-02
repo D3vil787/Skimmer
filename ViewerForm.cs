@@ -12,7 +12,7 @@ namespace Skimmer;
 /// Home/End, Z = 100%, I = info bar, Del = to Recycle Bin, Shift+Del = delete permanently,
 /// Esc/Enter/double click = close.
 /// </summary>
-sealed class ViewerForm : Form
+sealed partial class ViewerForm : Form
 {
     const int CacheSize = 9;
     const int PrefetchAhead = 3;
@@ -38,10 +38,10 @@ sealed class ViewerForm : Form
     int fullIndex = -1;
     readonly SemaphoreSlim zoomGate = new(1);
     int zoomRequest;
-    int panX, panY;
+    double panX, panY;
     Point dragStart;
     bool dragging;
-    int dragPanX, dragPanY;
+    double dragPanX, dragPanY;
 
     bool overlay;
     volatile bool closing;
@@ -55,6 +55,8 @@ sealed class ViewerForm : Form
     public ViewerForm(FolderSession session, int startIndex, Screen onScreen, bool quick = false)
     {
         this.quick = quick;
+        animation.Tick += (_, _) => AdvanceFrame();
+        if (quick) Opacity = 0;
         this.session = session;
         screen = onScreen.Bounds;
         index = Math.Clamp(startIndex, 0, session.Files.Length - 1);
@@ -76,7 +78,12 @@ sealed class ViewerForm : Form
         base.OnShown(e);
         if (quick && GetAsyncKeyState((int)Keys.Space) >= 0) { Close(); return; }
         Activate();
-        ShowImage(index, force: true);
+        if (quick)
+        {
+            FillSlots();
+            StartAnimation();
+        }
+        else ShowImage(index, force: true);
     }
 
     // ------------------------------------------------------------ navigation
@@ -120,7 +127,7 @@ sealed class ViewerForm : Form
         index = current;
         if (preview != null) previewIndex = index;
         if (full != null) fullIndex = index;
-        if (renamed && zoom > 0 && full == null) LoadZoom();
+        if (renamed && targetZoom > 0 && full == null) LoadZoom();
         FillSlots();
         Invalidate();
     }
@@ -132,7 +139,8 @@ sealed class ViewerForm : Form
 
         if (!force) direction = i >= index ? 1 : -1;
         index = i;
-        zoom = 0;
+        zoom = targetZoom = 0;
+        zooming = false;
         dragging = false;
         zoomRequest++;
         panX = panY = 0;
@@ -140,6 +148,7 @@ sealed class ViewerForm : Form
 
         DisposePreview();
         FillSlots();
+        if (quick && reveal < 1) StartAnimation();
         if (!cache.ContainsKey(i))
         {
             preview = session.LoadThumbBitmap(i);
@@ -183,6 +192,7 @@ sealed class ViewerForm : Form
     void OnLoaded(int i, LoadedImage img)
     {
         if (closing || removed.Contains(i)) { img?.Bmp.Dispose(); return; }
+        if (quick && i == index && reveal < 1) StartAnimation();
 
         if (img == null)
         {
@@ -279,27 +289,23 @@ sealed class ViewerForm : Form
 
     void ToggleZoom()
     {
-        if (zoom == 1) { Fit(); return; }
-        zoom = 1;
-        panX = panY = 0;
-        Invalidate();
-        if (fullIndex == index) return;
-        LoadZoom();
+        if (targetZoom == 1) { Fit(); return; }
+        bool load = targetZoom == 0 && full == null;
+        AnimateZoom(1, 0, 0);
+        if (load) LoadZoom();
     }
 
     void Fit()
     {
         zoomRequest++;
-        zoom = 0;
-        panX = panY = 0;
+        AnimateZoom(0, 0, 0);
         dragging = false;
-        Invalidate();
     }
 
-    internal static int AnchorPan(int pan, double cursorFromCenter, double ratio, double scaledSize, int view)
+    internal static double AnchorPan(double pan, double cursorFromCenter, double ratio, double scaledSize, int view)
     {
-        int bound = Math.Max(0, (int)Math.Round((scaledSize - view) / 2));
-        return Math.Clamp((int)Math.Round(cursorFromCenter - (cursorFromCenter - pan) * ratio), -bound, bound);
+        double bound = Math.Max(0, (scaledSize - view) / 2);
+        return Math.Clamp(cursorFromCenter - (cursorFromCenter - pan) * ratio, -bound, bound);
     }
 
     void ZoomAt(Point point, int delta)
@@ -307,17 +313,17 @@ sealed class ViewerForm : Form
         var picture = full ?? cache.GetValueOrDefault(index);
         if (picture == null) return;
         int w = ClientSize.Width, h = ClientSize.Height;
-        double fit = Math.Min(1, Math.Min((double)w / picture.OrigW, (double)h / picture.OrigH));
+        double fit = FitScale(picture);
         double old = zoom > 0 ? zoom : fit;
-        double target = Math.Min(8, old * Math.Pow(1.2, delta / 120.0));
-        if (target <= fit + 0.00001) { Fit(); return; }
-        if (old < 1 && target > 1 || old > 1 && target < 1) target = 1;
-        panX = AnchorPan(panX, point.X - w / 2.0, target / old, picture.OrigW * target, w);
-        panY = AnchorPan(panY, point.Y - h / 2.0, target / old, picture.OrigH * target, h);
-        bool start = zoom == 0 && full == null;
-        zoom = target;
+        double basis = targetZoom > 0 ? targetZoom : Math.Min(fit, 8);
+        double target = Math.Clamp(basis * Math.Pow(1.2, delta / 120.0), Math.Min(1, fit), 8);
+        if (target == basis) return;
+        if (Math.Abs(target - fit) < 0.00001) { Fit(); return; }
+        bool start = targetZoom == 0 && full == null;
+        AnimateZoom(target,
+            AnchorPan(panX, point.X - w / 2.0, target / old, picture.OrigW * target, w),
+            AnchorPan(panY, point.Y - h / 2.0, target / old, picture.OrigH * target, h));
         if (start) LoadZoom();
-        Invalidate();
     }
 
     async void LoadZoom()
@@ -356,24 +362,24 @@ sealed class ViewerForm : Form
         {
             var bmp = scaled.Bmp;
             ow = scaled.OrigW; oh = scaled.OrigH;
-            int width = Math.Max(1, (int)Math.Round(ow * zoom)), height = Math.Max(1, (int)Math.Round(oh * zoom));
-            int maxX = Math.Max(0, (width - ClientSize.Width) / 2);
-            int maxY = Math.Max(0, (height - ClientSize.Height) / 2);
+            float width = (float)(ow * zoom), height = (float)(oh * zoom);
+            double maxX = Math.Max(0, (width - ClientSize.Width) / 2);
+            double maxY = Math.Max(0, (height - ClientSize.Height) / 2);
             panX = Math.Clamp(panX, -maxX, maxX);
             panY = Math.Clamp(panY, -maxY, maxY);
-            g.InterpolationMode = zoom >= 1 ? InterpolationMode.NearestNeighbor : InterpolationMode.Bilinear;
-            g.DrawImage(bmp, (ClientSize.Width - width) / 2 + panX, (ClientSize.Height - height) / 2 + panY, width, height);
+            DrawFrame(g, bmp, new RectangleF((ClientSize.Width - width) / 2 + (float)panX,
+                (ClientSize.Height - height) / 2 + (float)panY, width, height), zoom >= 1);
             shown = true;
         }
         else if (cache.TryGetValue(index, out var li))
         {
-            DrawFit(g, li.Bmp, false);
+            DrawFit(g, li.Bmp);
             ow = li.OrigW; oh = li.OrigH;
             shown = true;
         }
         else if (preview != null && previewIndex == index)
         {
-            DrawFit(g, preview, true);
+            DrawFit(g, preview);
             shown = true;
         }
 
@@ -383,17 +389,16 @@ sealed class ViewerForm : Form
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
-        if (overlay) DrawOverlay(g, ow, oh);
+        if (overlay && (!quick || reveal == 1)) DrawOverlay(g, ow, oh);
     }
 
-    void DrawFit(Graphics g, Bitmap bmp, bool smooth)
+    void DrawFit(Graphics g, Bitmap bmp)
     {
         float k = Math.Min((float)ClientSize.Width / bmp.Width, (float)ClientSize.Height / bmp.Height);
         int w = Math.Max(1, (int)Math.Round(bmp.Width * k));
         int h = Math.Max(1, (int)Math.Round(bmp.Height * k));
-        g.InterpolationMode = Math.Abs(k - 1f) < 0.02f ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(bmp, (ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+        DrawFrame(g, bmp, new RectangleF((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h),
+            Math.Abs(k - 1f) < 0.02f);
     }
 
     void DrawOverlay(Graphics g, int ow, int oh)
@@ -419,6 +424,7 @@ sealed class ViewerForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (quick && keyData == Keys.Space && retracting) { SetRetracting(false); return true; }
         if (quick && keyData is not (Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Escape)) return true;
         if (keyData is Keys.M or (Keys.Shift | Keys.M) or Keys.F2 or (Keys.Control | Keys.G)
             or (Keys.Control | Keys.C) or (Keys.Control | Keys.X) or (Keys.Control | Keys.Shift | Keys.C))
@@ -490,7 +496,7 @@ sealed class ViewerForm : Form
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
-        if (quick && e.KeyCode == Keys.Space) Close();
+        if (quick && e.KeyCode == Keys.Space) SetRetracting(true);
     }
 
     protected override void OnDeactivate(EventArgs e)
@@ -551,6 +557,8 @@ sealed class ViewerForm : Form
         if (e.Button == MouseButtons.Middle) { ToggleZoom(); return; }
         if (e.Button == MouseButtons.Left && zoom > 0)
         {
+            zooming = false;
+            targetZoom = zoom;
             dragging = true;
             dragStart = e.Location;
             dragPanX = panX;
@@ -579,6 +587,7 @@ sealed class ViewerForm : Form
         if (disposing)
         {
             closing = true;
+            animation.Dispose();
             foreach (var li in cache.Values) li.Bmp.Dispose();
             cache.Clear();
             DisposePreview();

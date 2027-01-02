@@ -690,11 +690,24 @@ sealed class ThumbGrid : Control, IThemeAware
         if (wanted.Count > 0) session.Request(wanted);
     }
 
-    static void DrawFit(Graphics g, Bitmap bmp, Rectangle area)
+    public (Rectangle Bounds, Bitmap Preview) QuickSource(int fileIndex)
+    {
+        int i = session.GridIndexOfFile(fileIndex);
+        var area = new Rectangle(offX + i % cols * cellW + 8, i / cols * cellH - scroll + 8,
+            cellW - 16, (int)(tileSize * Dpi));
+        var bmp = GetCached(i);
+        if (bmp != null) area = FitBounds(bmp, area);
+        return (area.IntersectsWith(ClientRectangle) ? RectangleToScreen(area) : Rectangle.Empty,
+            (Bitmap)bmp?.Clone());
+    }
+
+    static void DrawFit(Graphics g, Bitmap bmp, Rectangle area) => g.DrawImage(bmp, FitBounds(bmp, area));
+
+    static Rectangle FitBounds(Bitmap bmp, Rectangle area)
     {
         float k = Math.Min((float)area.Width / bmp.Width, (float)area.Height / bmp.Height);
         int w = Math.Max(1, (int)(bmp.Width * k)), h = Math.Max(1, (int)(bmp.Height * k));
-        g.DrawImage(bmp, area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+        return new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
     }
 
     /// <summary>Folder shape; the preview mosaic (if any) sits inside the folder's front panel.</summary>

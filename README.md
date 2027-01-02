@@ -53,14 +53,14 @@ Choose one or two destinations in **Settings → Move to archive**. `M` and `Shi
 
 | Where | Key | Action |
 |---|---|---|
-| Grid | hold `Space` | quick preview, use arrows to browse and release to return to the original selection |
+| Grid | hold `Space` | expand the thumbnail, browse with arrows and release to collapse back to the original selection |
 | Grid | `Tab` / `F11` / `Esc` | toggle tree / toggle full-screen grid / leave full-screen grid |
 | Grid | `F3` / `Ctrl+I` | find by name / invert selection |
 | Grid | `Ctrl+V` | paste files into the current folder |
 | Grid and viewer | `Ctrl+G` / `F2` | jump by time or number / rename one photo |
 | Grid and viewer | `Ctrl+C` / `Ctrl+X` / `Ctrl+Shift+C` | copy / cut / copy paths |
 | Grid and viewer | `M` / `Shift+M` | move photos to the first / second archive |
-| Viewer | `Ctrl` + wheel | zoom at the pointer up to 800% |
+| Viewer | `Ctrl` + wheel | smoothly zoom at the pointer up to 800% without stopping at 100% |
 | Grid | arrows, `PgUp`/`PgDn`, `Home`/`End` | move selection |
 | Grid | Ctrl + wheel | zoom thumbnails |
 | Grid | `Enter`, double click | open photo / open folder |

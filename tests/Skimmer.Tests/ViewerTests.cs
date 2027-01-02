@@ -8,6 +8,122 @@ namespace Skimmer.Tests;
 public class ViewerTests
 {
     [Fact]
+    public Task QuickViewPaintsIntermediateFramesAndHandlesRepeatedSpace() => RunSta(() =>
+    {
+        var root = Directory.CreateTempSubdirectory("SkimmerMotion-");
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "0.png"), "placeholder");
+            var session = FolderSession.Open(root.FullName, 0, false, default);
+            try
+            {
+                var screen = Screen.PrimaryScreen!;
+                using var viewer = new ViewerForm(session, 0, screen, true) { ClientSize = new Size(600, 400) };
+                var preview = new Bitmap(90, 60);
+                using (var g = Graphics.FromImage(preview)) g.Clear(Color.Red);
+                viewer.SetQuickSource((new Rectangle(screen.Bounds.Left + 10, screen.Bounds.Top + 10, 90, 60), preview));
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var type = typeof(ViewerForm);
+                var progress = type.GetField("reveal", flags)!;
+                var back = type.GetField("retracting", flags)!;
+                using var frame = new Bitmap(600, 400);
+                using var graphics = Graphics.FromImage(frame);
+                void Paint(double value)
+                {
+                    progress.SetValue(viewer, value);
+                    using var args = new PaintEventArgs(graphics, viewer.ClientRectangle);
+                    type.GetMethod("OnPaint", flags)!.Invoke(viewer, [args]);
+                }
+                Paint(0);
+                Assert.Equal(Color.Red.ToArgb(), frame.GetPixel(55, 40).ToArgb());
+                Assert.Equal(Color.Black.ToArgb(), frame.GetPixel(300, 200).ToArgb());
+                Paint(.5);
+                Assert.Equal(Color.Red.ToArgb(), frame.GetPixel(300, 200).ToArgb());
+                Assert.Equal(Color.Black.ToArgb(), frame.GetPixel(500, 200).ToArgb());
+                for (int i = 0; i < 4; i++)
+                {
+                    type.GetMethod("OnKeyUp", flags)!.Invoke(viewer, [new KeyEventArgs(Keys.Space)]);
+                    Assert.Equal(true, back.GetValue(viewer));
+                    type.GetMethod("ProcessCmdKey", flags)!.Invoke(viewer, [new Message(), Keys.Space]);
+                    Assert.Equal(false, back.GetValue(viewer));
+                    Assert.Equal(.5, progress.GetValue(viewer));
+                }
+                Paint(1);
+                Assert.Equal(Color.Red.ToArgb(), frame.GetPixel(500, 200).ToArgb());
+                viewer.Dispose();
+                Assert.Throws<ArgumentException>(() => preview.Width);
+            }
+            finally { session.DisposeSync(); }
+        }
+        finally { root.Delete(true); }
+    });
+
+    [Fact]
+    public Task WheelRetargetsAroundPointerAndStopsAtBounds() => RunSta(() =>
+    {
+        var root = Directory.CreateTempSubdirectory("SkimmerWheel-");
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "0.png"), "placeholder");
+            var session = FolderSession.Open(root.FullName, 0, false, default);
+            try
+            {
+                using var viewer = new ViewerForm(session, 0, Screen.PrimaryScreen!) { ClientSize = new Size(600, 400) };
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var type = typeof(ViewerForm);
+                var picture = new LoadedImage { Bmp = new Bitmap(900, 600), OrigW = 900, OrigH = 600 };
+                type.GetField("full", flags)!.SetValue(viewer, picture);
+                void Wheel(int delta) => type.GetMethod("ZoomAt", flags)!.Invoke(viewer, [new Point(420, 200), delta]);
+                void Tick(double seconds) => type.GetMethod("AdvanceZoom", flags)!.Invoke(viewer, [seconds]);
+                double Read(string field) => (double)type.GetField(field, flags)!.GetValue(viewer)!;
+                Wheel(120);
+                Tick(.016);
+                double first = Read("zoom");
+                Assert.InRange(first, .667, .799);
+                Wheel(240);
+                Assert.Equal(first, Read("zoom"));
+                Assert.Equal(1.152, Read("targetZoom"), 6);
+                Tick(.03);
+                Assert.Equal(180, (120 - Read("panX")) / Read("zoom"), 6);
+                Wheel(12000);
+                Tick(1);
+                Assert.Equal(8, Read("zoom"));
+                Wheel(-12000);
+                Tick(1);
+                Assert.Equal(0, Read("zoom"));
+                Assert.Equal(0, Read("panX"));
+            }
+            finally { session.DisposeSync(); }
+        }
+        finally { root.Delete(true); }
+    });
+
+    [Fact]
+    public void WheelMotionKeepsMomentumAndReversesWithoutOvershoot()
+    {
+        double speed = 0;
+        double first = ViewerForm.StepScale(0.95, 1.14, ref speed, .016);
+        Assert.InRange(first, .951, .99);
+        double resting = 0;
+        double next = ViewerForm.StepScale(first, 1.4, ref speed, .016);
+        Assert.True(next > ViewerForm.StepScale(first, 1.4, ref resting, .016));
+        Assert.InRange(ViewerForm.StepScale(next, .8, ref speed, .016), .801, next - .001);
+        Assert.Equal(.8, ViewerForm.StepScale(next, .8, ref speed, .5));
+        Assert.Equal(-.25, ViewerForm.AnchorPan(0, 1, 1.25, 1200, 1000));
+    }
+
+    [Fact]
+    public void QuickPreviewCanReverseBeforeItFinishes()
+    {
+        double p = ViewerForm.AdvanceReveal(0, false, .06);
+        Assert.Equal(.25, p, 6);
+        p = ViewerForm.AdvanceReveal(p, true, .018);
+        Assert.Equal(.15, p, 6);
+        Assert.Equal(1, ViewerForm.AdvanceReveal(p, false, .3));
+        Assert.Equal(0, ViewerForm.AdvanceReveal(p, true, .04));
+    }
+
+    [Fact]
     public Task ClipboardTransferOnIsolatedRunner() => RunSta(() =>
     {
         // Do not overwrite a developer's desktop clipboard.
@@ -155,11 +271,11 @@ public class ViewerTests
                 {
                     var delta = new FolderChanges(session.Files, next.Files, false, true, [("1.png", "5.png")]);
                     var pan = typeof(ViewerForm).GetField("panX", flags)!;
-                    pan.SetValue(viewer, 21);
+                    pan.SetValue(viewer, 21d);
                     viewer.SwapSession(next, delta);
                     Assert.Equal(2, viewer.CurrentIndex);
                     Assert.Same(loaded, image.GetValue(viewer));
-                    Assert.Equal(21, pan.GetValue(viewer));
+                    Assert.Equal(21d, pan.GetValue(viewer));
                     Assert.Equal(2, typeof(ViewerForm).GetField("fullIndex", flags)!.GetValue(viewer));
                     File.Copy(Path.Combine(root.FullName, "0.png"), Path.Combine(root.FullName, "6.png"));
                     var more = next.Refresh(null, 0, false, default);
