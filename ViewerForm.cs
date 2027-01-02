@@ -139,6 +139,7 @@ sealed partial class ViewerForm : Form
         if (!force) direction = i >= index ? 1 : -1;
         index = i;
         zoom = targetZoom = 0;
+        wheel.Reset();
         zooming = false;
         dragging = false;
         zoomRequest++;
@@ -310,18 +311,21 @@ sealed partial class ViewerForm : Form
     void ZoomAt(Point point, int delta)
     {
         var picture = full ?? cache.GetValueOrDefault(index);
-        if (picture == null) return;
+        if (picture == null || delta == 0) return;
         int w = ClientSize.Width, h = ClientSize.Height;
         double fit = FitScale(picture);
         double old = zoom > 0 ? zoom : fit;
-        double basis = targetZoom > 0 ? targetZoom : Math.Min(fit, 8);
-        double target = Math.Clamp(basis * Math.Pow(1.2, delta / 120.0), Math.Min(1, fit), 8);
-        if (target == basis) return;
-        if (Math.Abs(target - fit) < 0.00001) { Fit(); return; }
-        bool start = targetZoom == 0 && full == null;
-        AnimateZoom(target,
+        if (old > 8 && delta > 0 && !wheel.Active) return;
+        double basis = targetZoom > 0 ? targetZoom : fit;
+        bool continuing = wheel.Active;
+        double target = wheel.Push(old, basis, Math.Min(1, fit), delta);
+        if (target == basis && (continuing || !zooming)) return;
+        bool fitting = Math.Abs(target - fit) < 1e-10;
+        bool start = !fitting && targetZoom == 0 && full == null;
+        if (fitting) zoomRequest++;
+        AnimateZoom(fitting ? 0 : target,
             AnchorPan(panX, point.X - w / 2.0, target / old, picture.OrigW * target, w),
-            AnchorPan(panY, point.Y - h / 2.0, target / old, picture.OrigH * target, h));
+            AnchorPan(panY, point.Y - h / 2.0, target / old, picture.OrigH * target, h), fromWheel: true);
         if (start) LoadZoom();
     }
 
@@ -601,6 +605,7 @@ sealed partial class ViewerForm : Form
         if (e.Button == MouseButtons.Middle) { ToggleZoom(); return; }
         if (e.Button == MouseButtons.Left && zoom > 0)
         {
+            wheel.Reset();
             zooming = false;
             targetZoom = zoom;
             dragging = true;
