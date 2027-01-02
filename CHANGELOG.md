@@ -2,6 +2,13 @@
 
 ## Русский
 
+### 0.12.0
+
+- Управление кэшем: число превью, размер и последнее использование каждой папки. Можно очистить выбранные папки или весь кэш и отдельно удалить устаревшие превью.
+- Лимит размера проверяется после индексации и освобождения папок. Первыми удаляются самые старые неиспользуемые кэши.
+- «Подготовить архив…» создаёт превью в фоне для выбранной папки и подпапок. Есть счётчики и остановка. Содержимое папок в сетке остаётся раздельным.
+- Оптимизировано открытие больших папок. Проведена проверка на 200 000 тестовых JPEG.
+
 ### 0.11.3
 
 - В полноэкранном просмотре при равномерной прокрутке с Ctrl масштаб меняется непрерывно. При смене направления зум сразу следует за колесом от текущего масштаба.
@@ -114,6 +121,13 @@ Skimmer запоминает ширину дерева папок с учёто�
 Первый выпуск: дерево папок, сетка миниатюр, дисковый кэш и полноэкранный просмотр.
 
 ## English
+
+### 0.12.0
+
+- Manage cache shows thumbnail counts, sizes and last use per folder. Clear selected folders, clear everything or remove stale thumbnails separately.
+- Size limits are rechecked after indexing and folder release. The oldest unused folder caches are removed first.
+- Prepare archive builds thumbnails once in the background for a folder and its subfolders, with progress and cancellation. Folders stay separate in the grid.
+- Optimized large folder opening and tested with 200,000 synthetic JPEG files.
 
 ### 0.11.3
 

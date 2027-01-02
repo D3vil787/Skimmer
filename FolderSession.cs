@@ -105,19 +105,23 @@ sealed class FolderSession : IDisposable
 
     // ------------------------------------------------------------ opening
 
-    public static FileEntry[] ListFiles(string path, CancellationToken ct = default)
+    public static FileEntry[] ListFiles(string path, CancellationToken ct = default, bool strict = false)
     {
-        var list = new List<FileEntry>();
-        var di = new DirectoryInfo(path);
-        var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0, RecurseSubdirectories = false };
-        foreach (var fi in di.EnumerateFiles("*", opts))
+        ct.ThrowIfCancellationRequested();
+        var opts = new EnumerationOptions { IgnoreInaccessible = !strict, AttributesToSkip = 0, BufferSize = 65536 };
+        var files = new System.IO.Enumeration.FileSystemEnumerable<FileEntry>(path,
+            static (ref System.IO.Enumeration.FileSystemEntry f) => new FileEntry
+            {
+                Name = f.FileName.ToString(), FullPath = f.ToFullPath(), Size = f.Length,
+                Mtime = f.LastWriteTimeUtc.UtcTicks
+            }, opts);
+        files.ShouldIncludePredicate = (ref System.IO.Enumeration.FileSystemEntry f) =>
         {
             ct.ThrowIfCancellationRequested();
-            string n = fi.Name;
-            if (n.StartsWith("._", StringComparison.Ordinal) || !ImageLoader.IsImage(n)) continue;
-            list.Add(new FileEntry { Name = n, FullPath = fi.FullName, Size = fi.Length, Mtime = fi.LastWriteTimeUtc.Ticks });
-        }
-        return list.ToArray();
+            return !f.IsDirectory && !f.FileName.StartsWith("._") &&
+                ImageLoader.Extensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(System.IO.Path.GetExtension(f.FileName));
+        };
+        return files.ToArray();
     }
 
     static DirEntry[] ListFolders(string path, CancellationToken ct)
@@ -204,7 +208,13 @@ sealed class FolderSession : IDisposable
     {
         var folders = ListFolders(path, ct);
         var files = ListFiles(path, ct);
-        Array.Sort(files, Order(sortMode, desc));
+        var compare = Order(sortMode, desc);
+        for (int i = 1; i < files.Length; i++)
+        {
+            if (compare(files[i - 1], files[i]) <= 0) continue;
+            Array.Sort(files, compare);
+            break;
+        }
         return Create(path, folders, files, ct, true);
     }
 
@@ -216,9 +226,7 @@ sealed class FolderSession : IDisposable
         try
         {
             if (compact) StoreManager.TryCompact(store, files);
-            int missing = 0;
-            foreach (var f in files)
-                if (!store.Has(f.Name, f.Mtime, f.Size)) missing++;
+            int missing = store.CountMissing(files);
             ct.ThrowIfCancellationRequested();
             return new FolderSession(path, folders, files, store, missing);
         }

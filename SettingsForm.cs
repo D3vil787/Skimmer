@@ -23,7 +23,7 @@ sealed class SettingsForm : Form, IThemeAware
     const int MinWindowHeight = 240;
     const int InitialHeight = 640;  // replaced by the real height in OnLoad
 
-    readonly Action clearCache;
+    readonly Func<IReadOnlyList<CacheRow>, Task> clearCache;
     readonly Func<Task<UpdateInfo>> checkUpdates;
     readonly ThemeSettings originalTheme = ThemeService.Settings;
     readonly ThemeSettingsStore themeStore = new();
@@ -77,7 +77,7 @@ sealed class SettingsForm : Form, IThemeAware
     /// <summary>Set when "Check now" found a newer version; the main window then offers it.</summary>
     public UpdateInfo FoundUpdate;
 
-    public SettingsForm(Action clearCache, Func<Task<UpdateInfo>> checkUpdates)
+    public SettingsForm(Func<IReadOnlyList<CacheRow>, Task> clearCache, Func<Task<UpdateInfo>> checkUpdates, BackgroundIndexer indexer)
     {
         this.clearCache = clearCache;
         this.checkUpdates = checkUpdates;
@@ -127,6 +127,38 @@ sealed class SettingsForm : Form, IThemeAware
         Span(gIdx, chkSub);
         Field(gIdx, Lang.Get("set.rescan"), Num(numRescan, 1, 24 * 60, s.RescanMinutes));
         Span(gIdx, UiStyle.Hint(Lang.Get("set.bg.hint"), ContentWidth));
+        var prepare = UiStyle.Button(Lang.Get("cache.prepare"), (_, _) =>
+        {
+            using var picker = new FolderBrowserDialog { Description = Lang.Get("cache.prepare"), UseDescriptionForTitle = true };
+            if (lstFolders.SelectedItem is string root) picker.SelectedPath = root;
+            if (picker.ShowDialog(this) == DialogResult.OK) indexer.Prepare(picker.SelectedPath);
+        });
+        var stop = UiStyle.Button(Lang.Get("cache.stop"), (_, _) => indexer.Manual?.Cancel.Cancel());
+        var passButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        passButtons.Controls.AddRange([prepare, stop]);
+        Span(gIdx, passButtons);
+        var progress = UiStyle.Hint(Lang.Get("cache.prepareHint"), ContentWidth);
+        Span(gIdx, progress);
+        var poll = new System.Windows.Forms.Timer { Interval = 400 };
+        var lastFinished = indexer.Manual is { Finished: true } initial ? initial : null;
+        void UpdatePass()
+        {
+            var pass = indexer.Manual;
+            prepare.Enabled = pass == null || pass.Finished;
+            stop.Enabled = !prepare.Enabled && !pass.Cancelled;
+            if (pass == null) return;
+            if (pass.Finished && pass != lastFinished)
+            {
+                lastFinished = pass;
+                RefreshSummary();
+            }
+            string state = pass.Cancelled ? "cache.cancelled" : pass.Finished ? "cache.done" : "cache.running";
+            progress.Text = Lang.Get(state) + " " + Lang.Format("cache.progress", pass.Folders, pass.Made, pass.Failed)
+                + Environment.NewLine + pass.Root;
+        }
+        poll.Tick += (_, _) => UpdatePass();
+        Shown += (_, _) => { UpdatePass(); poll.Start(); RefreshSummary(); };
+        Disposed += (_, _) => poll.Dispose();
 
         var live = Section(content, Lang.Get("set.live"));
         chkAppend.Text = Lang.Get("set.live.append");
@@ -180,7 +212,7 @@ sealed class SettingsForm : Form, IThemeAware
         Field(gData, Lang.Get("set.cache.location"), lblPath);
         lblUsed.AutoSize = true;
         lblUsed.Margin = new Padding(0, 4, 0, 4);
-        lblUsed.Text = Lang.Format("set.cache.used", Fmt.Size(CacheCleaner.TotalSize()));
+        lblUsed.Text = Lang.Get("cache.reading");
         Span(gData, UiStyle.Role(lblUsed, UiRole.Muted));
         Field(gData, Lang.Get("set.cache.age"), Num(numAge, 1, 3650, s.CacheMaxAgeDays));
         Field(gData, Lang.Get("set.cache.size"), Num(numSize, 64, 1_000_000, s.CacheMaxSizeMB));
@@ -197,7 +229,12 @@ sealed class SettingsForm : Form, IThemeAware
         });
         btnOpen.Margin = Padding.Empty;
         cacheButtons.Controls.Add(btnOpen);
-        cacheButtons.Controls.Add(UiStyle.Button(Lang.Get("set.cache.clear"), (_, _) => DoClear()));
+        cacheButtons.Controls.Add(UiStyle.Button(Lang.Get("cache.manage"), (_, _) =>
+        {
+            using var manager = new CacheForm(this.clearCache);
+            manager.ShowDialog(this);
+            RefreshSummary();
+        }));
         Span(gData, cacheButtons);
 
         // ---------------- 3. updates
@@ -543,13 +580,16 @@ sealed class SettingsForm : Form, IThemeAware
         }
     }
 
-    void DoClear()
+    int summaryTicket;
+    async void RefreshSummary()
     {
-        clearCache?.Invoke();
-        var (files, bytes) = CacheCleaner.DeleteAll();
-        MessageBox.Show(this, Lang.Format("set.cache.cleared", files, Fmt.Size(bytes)), Lang.Get("app.title"),
-            MessageBoxButtons.OK, MessageBoxIcon.Information);
-        lblUsed.Text = Lang.Format("set.cache.used", Fmt.Size(CacheCleaner.TotalSize()));
+        int ticket = ++summaryTicket;
+        try
+        {
+            var rows = await Task.Run(() => CacheCatalog.Read(AppPaths.CacheDir, default));
+            if (!IsDisposed && ticket == summaryTicket) lblUsed.Text = CacheForm.Summary(rows);
+        }
+        catch (Exception ex) { if (!IsDisposed) lblUsed.Text = ex.Message; }
     }
 
     void Apply()
