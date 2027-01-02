@@ -19,8 +19,6 @@ sealed class SettingsForm : Form, IThemeAware
     const int WindowWidth = ContentWidth + 2 * EdgePadding;
     const int EdgePadding = 14;
     const int ScreenMargin = 16;    // minimal gap between the window and the screen edges
-    const int MinWindowWidth = 320;
-    const int MinWindowHeight = 240;
     const int InitialHeight = 640;  // replaced by the real height in OnLoad
 
     readonly Func<IReadOnlyList<CacheRow>, Task> clearCache;
@@ -357,14 +355,41 @@ sealed class SettingsForm : Form, IThemeAware
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);   // the DPI scaling of the controls has already been applied
-        FitToWorkingArea(Screen.FromControl(Owner ?? this).WorkingArea);
+        var work = Screen.FromControl(Owner ?? this).WorkingArea;
+        FitToWorkingArea(work);
+        // CenterParent used the initial 640 px client height. Recenter the
+        // final outer window, including caption, borders and scrollbar gutter.
+        var anchor = Owner is { WindowState: FormWindowState.Normal } ? Owner.Bounds : work;
+        Location = DialogLocation(work, Size, LogicalToDeviceUnits(ScreenMargin), anchor);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        // the suggested rectangle is already on the monitor the dialog is moving to
-        FitToWorkingArea(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea);
+        if (!Visible || !IsHandleCreated) return;
+        // WinForms applies the suggested bounds after this event. Keep the
+        // user's new position, correcting only edges that would be off-screen.
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || !Visible) return;
+            var work = Screen.FromControl(this).WorkingArea;
+            var position = Location;
+            FitToWorkingArea(work);
+            Location = DialogLocation(work, Size, LogicalToDeviceUnits(ScreenMargin), new Rectangle(position, Size));
+        });
+    }
+
+    internal static Point DialogLocation(Rectangle work, Size size, int margin, Rectangle anchor)
+    {
+        static int Place(int start, int available, int length, int pad, int desired)
+        {
+            int room = Math.Max(0, available - length);
+            pad = Math.Min(pad, room / 2);
+            return Math.Clamp(desired, start + pad, start + room - pad);
+        }
+        return new Point(
+            Place(work.Left, work.Width, size.Width, margin, anchor.Left + (anchor.Width - size.Width) / 2),
+            Place(work.Top, work.Height, size.Height, margin, anchor.Top + (anchor.Height - size.Height) / 2));
     }
 
     /// <summary>
@@ -401,8 +426,8 @@ sealed class SettingsForm : Form, IThemeAware
         int margin = LogicalToDeviceUnits(ScreenMargin);
         int frameW = Math.Max(0, Width - ClientSize.Width);
         int frameH = Math.Max(0, Height - ClientSize.Height);
-        int maxW = Math.Max(LogicalToDeviceUnits(MinWindowWidth), workingArea.Width - frameW - 2 * margin);
-        int maxH = Math.Max(LogicalToDeviceUnits(MinWindowHeight), workingArea.Height - frameH - 2 * margin);
+        int maxW = Math.Max(1, workingArea.Width - frameW - 2 * margin);
+        int maxH = Math.Max(1, workingArea.Height - frameH - 2 * margin);
 
         content.PerformLayout();
         Size groups = content.GetPreferredSize(new Size(LogicalToDeviceUnits(WindowWidth), 0));

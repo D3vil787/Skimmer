@@ -5,6 +5,29 @@ namespace Skimmer.Tests;
 public class BrowserTests
 {
     [Fact]
+    public void SettingsCenterUsesFinalOuterSize()
+    {
+        var work = new Rectangle(0, 0, 3440, 1392);
+        Assert.Equal(new Point(1423, 16), SettingsForm.DialogLocation(work, new Size(593, 1360), 16, work));
+        var owner = new Rectangle(400, 300, 1000, 800);
+        Assert.Equal(new Point(600, 350), SettingsForm.DialogLocation(work, new Size(600, 700), 16, owner));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1040, 16, 1750, 950)]
+    [InlineData(-1920, 48, 1920, 1032, 24, -2400, -500)]
+    [InlineData(80, -1440, 2560, 1440, 32, 2200, -400)]
+    [InlineData(0, 0, 1366, 728, 20, 300, 355)]
+    public void SettingsStayWithinMonitorWorkArea(int x, int y, int w, int h, int margin, int ownerX, int ownerY)
+    {
+        var work = new Rectangle(x, y, w, h);
+        var owner = new Rectangle(ownerX, ownerY, 1000, 650);
+        var size = new Size(593 * margin / 16, h - 2 * margin);
+        var location = SettingsForm.DialogLocation(work, size, margin, owner);
+        Assert.True(Rectangle.Inflate(work, -margin, -margin).Contains(new Rectangle(location, size)));
+    }
+
+    [Fact]
     public void ResumeEnabledAndOtherFolderOptionsDisabledInitially()
     {
         var settings = new AppSettings();
