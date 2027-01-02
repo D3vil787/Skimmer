@@ -1,0 +1,10 @@
+  Determining projects to restore...
+  Restored D:\a\Skimmer\Skimmer\Skimmer.csproj (in 3.6 sec).
+  Restored D:\a\Skimmer\Skimmer\tests\Skimmer.Tests\Skimmer.Tests.csproj (in 5.27 sec).
+  Skimmer -> D:\a\Skimmer\Skimmer\bin\Release\net10.0-windows\Skimmer.dll
+  Skimmer.Tests -> D:\a\Skimmer\Skimmer\tests\Skimmer.Tests\bin\Release\net10.0-windows\Skimmer.Tests.dll
+Test run for D:\a\Skimmer\Skimmer\tests\Skimmer.Tests\bin\Release\net10.0-windows\Skimmer.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+Results File: D:\a\Skimmer\Skimmer\logs\tests.trx
+
+Passed!  - Failed:     0, Passed:   118, Skipped:     0, Total:   118, Duration: 3 s - Skimmer.Tests.dll (net10.0)
