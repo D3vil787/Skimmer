@@ -4,7 +4,7 @@ using Skimmer;
 
 // One process per size so PeakWorkingSet64 is independent of earlier runs.
 int count = int.Parse(args.Single());
-if (count is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(count));
+if (count is < 1 or > 500000) throw new ArgumentOutOfRangeException(nameof(count));
 var root = Directory.CreateTempSubdirectory("SkimmerBench-");
 var dir = root.FullName;
 Environment.SetEnvironmentVariable("TMP", dir);
@@ -46,7 +46,7 @@ try
                     if (seen.Add(r.GridIndex) && seen.Count == visible.Length)
                         Console.Write($"{(cold ? "cold" : "warm")}List={list} screen={sw.ElapsedMilliseconds} ");
                 }
-                if (sw.Elapsed > TimeSpan.FromMinutes(10)) throw new TimeoutException();
+                if (sw.Elapsed > TimeSpan.FromMinutes(30)) throw new TimeoutException();
                 Thread.Sleep(1);
             }
             return sw.ElapsedMilliseconds;

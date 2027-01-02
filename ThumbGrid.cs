@@ -147,6 +147,17 @@ sealed class ThumbGrid : Control, IThemeAware
         else if (selected >= 0) EnsureVisible(selected);
     }
 
+    public void RestoreSelection(HashSet<string> names)
+    {
+        if (names == null || session == null) return;
+        selection.Clear();
+        for (int i = 0; i < Count; i++)
+            if (names.Contains(session.ItemName(i))) selection.Add(i);
+        if (selection.Count == 0 && names.Count > 0 && focus >= 0) selection.Add(focus);
+        Invalidate();
+        SelectionChanged?.Invoke();
+    }
+
     public void InvertSelection()
     {
         for (int i = 0; i < Count; i++)

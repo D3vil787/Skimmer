@@ -14,7 +14,7 @@ One `.exe`, no installer, no database server, no bloat.
 
 Skimmer looks like a classic file manager: folder tree on the left, thumbnails on the right.
 While a folder is open it quietly builds thumbnails for *every* file in it, stores them in a
-compact on-disk cache and reuses the previews on subsequent visits. [Benchmarks for up to 50,000 pictures](tests/Skimmer.Bench/README.md).
+compact on-disk cache and reuses the previews on subsequent visits. [Benchmarks for up to 200,000 pictures](tests/Skimmer.Bench/README.md).
 
 New photos become available while viewing full-screen without changing the current frame. Background indexing resumes when you close the viewer.
 
@@ -98,6 +98,12 @@ place and restarts. Settings and cache are kept. If the program folder is read-o
 
 ## How the cache works
 
+**Settings → Background indexing → Prepare archive…** prepares thumbnails once for a folder and its subfolders. You can close Settings, keep browsing and return to check progress or stop the job. Completed thumbnails are kept. Hidden and system subfolders, directory links and junctions are skipped. The grid still shows one folder at a time. The archive is not added to the schedule.
+
+**Settings → Data and cache → Manage cache** lists folders by size with thumbnail counts and last use. Select rows with `Ctrl` or `Shift` to clear specific folders, or use Clear all. Remove stale checks all accessible folders by filename, modification time and file size. Disconnected or unreadable folders are skipped. Cleanup takes effect upon confirmation and keeps the originals. Thumbnails for the open folder are rebuilt after leaving Settings.
+
+The defaults are 4096 MB and 30 days. The least recently used folder caches are evicted first. Busy folders are protected, so usage may temporarily exceed the limit. Save a sufficient limit with OK before preparing a large archive.
+
 For every folder Skimmer keeps two files in `SkimmerCache\` (named by a hash of the folder path):
 
 - `*.dat` – the thumbnails (256 px JPEG, quality 80) appended one after another,
@@ -106,7 +112,7 @@ For every folder Skimmer keeps two files in `SkimmerCache\` (named by a hash of 
 On opening a folder the index is read into memory; a thumbnail is valid while the file's name,
 modification time and size are unchanged, so edited or replaced photos are regenerated
 automatically. Thumbnails of deleted files are dropped when they make up a large part of the
-cache. Folders that have not been opened for the configured number of days are removed.
+cache. Only cached thumbnails and their indexes expire after the configured number of days.
 
 Thumbnails are decoded through Windows Imaging Component with DCT scaling, which is several
 times faster than decoding the whole JPEG.

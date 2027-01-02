@@ -68,6 +68,8 @@ sealed partial class MainForm : Form, IThemeAware
     int treeWidth96 = -1;       // tree width the user chose, in 96-dpi units
     int ctxIndex = -1;
     bool cacheCleared;
+    GridPosition beforeCleanup;
+    HashSet<string> selectedBeforeCleanup;
     DateTime lastClean = DateTime.MinValue;
 
     public MainForm(string startArg)
@@ -1008,14 +1010,14 @@ sealed partial class MainForm : Form, IThemeAware
 
     // ================================================================ settings
 
-    void ShowSettings()
+    async void ShowSettings()
     {
         RememberFolder();
         bool localView = AppSettings.Current.FolderView;
         bool append = AppSettings.Current.AppendNewPhotos;
         bool count = AppSettings.Current.ShowNewPhotoCount;
         cacheCleared = false;
-        using var dlg = new SettingsForm(ClearCacheNow, () => UpdateService.CheckAsync());
+        using var dlg = new SettingsForm(ClearCacheNow, () => UpdateService.CheckAsync(), indexer);
         var result = dlg.ShowDialog(this);
 
         if (result == DialogResult.OK)
@@ -1033,9 +1035,23 @@ sealed partial class MainForm : Form, IThemeAware
             BuildTree();
             if (currentPath != null) SyncTree(currentPath);
             indexer.Reconfigure();
-            Task.Run(() => CacheCleaner.Clean(AppSettings.Current));
+            _ = Task.Run(() => CacheCleaner.Clean(AppSettings.Current));
         }
-        if (cacheCleared) Reload();
+        if (cacheCleared && currentPath != null)
+        {
+            var position = beforeCleanup;
+            var selected = selectedBeforeCleanup;
+            beforeCleanup = null;
+            selectedBeforeCleanup = null;
+            var path = currentPath;
+            await OpenFolderAsync(path, false);
+            if (IsDisposed) return;
+            if (session?.Path == path && position != null)
+            {
+                grid.RestorePosition(position);
+                grid.RestoreSelection(selected);
+            }
+        }
 
         if (dlg.FoundUpdate != null)
         {
@@ -1111,13 +1127,19 @@ sealed partial class MainForm : Form, IThemeAware
     }
 
     /// <summary>Releases the cache files held by the open folder so they can be deleted.</summary>
-    void ClearCacheNow()
+    Task ClearCacheNow(IReadOnlyList<CacheRow> rows)
     {
-        cacheCleared = true;
         var s = session;
+        if (s == null) return Task.CompletedTask;
+        string key = FolderStore.KeyFor(s.Path);
+        if (!rows.Any(r => r.Key == key)) return Task.CompletedTask;
+        cacheCleared = true;
+        RememberFolder();
+        beforeCleanup = grid.CapturePosition();
+        selectedBeforeCleanup = grid.SelectedIndices.Select(s.ItemName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         session = null;
         grid.SetSession(null);
-        s?.DisposeSync();
+        return Task.Run(s.DisposeSync);
     }
 
     // ================================================================ timers / status
@@ -1132,6 +1154,8 @@ sealed partial class MainForm : Form, IThemeAware
         {
             mid = Lang.Format("status.index", Math.Min(s.Done, s.MissingAtOpen), s.MissingAtOpen);
         }
+        else if (indexer.Manual is { Finished: false } pass)
+            mid = Lang.Format("cache.progress", pass.Folders, pass.Made, pass.Failed);
         else if (indexer.Active)
         {
             string folder = indexer.CurrentFolder ?? "";
@@ -1146,7 +1170,8 @@ sealed partial class MainForm : Form, IThemeAware
         if (mid.Length > 0) { if (stState.Text != mid) stState.Text = mid; stateFromTimer = true; }
         else if (stateFromTimer) { stState.Text = ""; stateFromTimer = false; }
 
-        if ((DateTime.UtcNow - lastClean).TotalHours >= 6)
+        var elapsed = DateTime.UtcNow - lastClean;
+        if (elapsed.TotalHours >= 6 || elapsed.TotalSeconds >= 30 && StoreManager.TakeRelease())
         {
             lastClean = DateTime.UtcNow;
             Task.Run(() => { Thread.Sleep(4000); CacheCleaner.Clean(AppSettings.Current); });
