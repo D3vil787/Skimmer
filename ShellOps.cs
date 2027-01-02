@@ -105,6 +105,14 @@ static class ShellOps
     const ushort FOF_ALLOWUNDO = 0x0040;
     const ushort FOF_WANTNUKEWARNING = 0x4000;
 
+    // Bit 30 of WM_KEYDOWN is set by Windows for keyboard auto-repeat.
+    internal static bool IgnoreDelete(Message message) =>
+        message.Msg == 0x100 && message.WParam == (IntPtr)Keys.Delete && (message.LParam.ToInt64() & (1L << 30)) != 0;
+
+    internal static bool IsPhotoPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+        path.IndexOfAny(['*', '?', '\0']) < 0 && ImageLoader.IsImage(path) && File.Exists(path);
+
     /// <summary>
     /// permanent = false: to the Recycle Bin without a question (it can be undone); Windows still warns
     /// if a file cannot go to the Recycle Bin (e.g. on a network drive).
@@ -122,6 +130,7 @@ static class ShellOps
             return false;
 
         if (validate != null && !validate()) return false;
+        if (!paths.All(IsPhotoPath)) return false;
         var op = new SHFILEOPSTRUCT
         {
             hwnd = owner?.Handle ?? IntPtr.Zero,

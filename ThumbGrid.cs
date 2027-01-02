@@ -880,6 +880,7 @@ sealed class ThumbGrid : Control, IThemeAware
 
     protected override void WndProc(ref Message m)
     {
+        if (ShellOps.IgnoreDelete(m)) return;
         // owner-drawn submenus of the Explorer menu ("Open with", "Send to") are drawn by the shell
         if (ShellContextMenu.HandleMenuMessage(ref m)) return;
         base.WndProc(ref m);

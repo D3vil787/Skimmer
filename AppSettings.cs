@@ -61,6 +61,8 @@ sealed class AppSettings
                 {
                     s.IndexFolders ??= new List<string>();
                     s.OneTimeFolders ??= new List<string>();
+                    s.IndexFolders.RemoveAll(string.IsNullOrWhiteSpace);
+                    s.OneTimeFolders.RemoveAll(string.IsNullOrWhiteSpace);
                     return s;
                 }
             }
@@ -73,8 +75,9 @@ sealed class AppSettings
     {
         try
         {
-            File.WriteAllText(AppPaths.SettingsFile,
-                JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            AtomicFile.WriteAllText(AppPaths.SettingsFile,
+                JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }),
+                new System.Text.UTF8Encoding(false));
         }
         catch { }
     }

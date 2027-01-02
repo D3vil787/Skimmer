@@ -2,6 +2,13 @@
 
 ## Русский
 
+### 0.13.0
+
+- При удержании Delete или Shift+Delete программа игнорирует автоповтор клавиши. При отмене удаления курсор остаётся на выбранном снимке.
+- Если кэш занят другим экземпляром Skimmer, фотографии можно просматривать без одновременной записи в кэш. Временная блокировка индекса больше не приводит к сбросу превью.
+- При ошибке чтения открытой папки Skimmer сохраняет текущий список до повторной проверки. Завершение фоновой обработки учитывает задержки при чтении файлов.
+- Настройки сохраняются через временный файл. Параллельные загрузки обновлений используют отдельные файлы.
+
 ### 0.12.2
 
 - Исправлено положение окна настроек. После расчёта высоты окно центрируется в пределах рабочей области монитора. Заголовок и кнопки «ОК» и «Отмена» остаются на экране, длинный список настроек прокручивается.
@@ -130,6 +137,13 @@ Skimmer запоминает ширину дерева папок с учёто�
 Первый выпуск: дерево папок, сетка миниатюр, дисковый кэш и полноэкранный просмотр.
 
 ## English
+
+### 0.13.0
+
+- Holding Delete or Shift+Delete no longer repeats the command. Cancelling deletion keeps the selected photo in focus.
+- If another Skimmer instance owns the cache, browsing continues without concurrent writes. A temporarily locked index no longer resets thumbnails.
+- When a folder refresh fails, the current list stays visible until a retry. Background shutdown accounts for delayed file reads.
+- Settings are replaced via a temporary file. Concurrent update downloads use separate files.
 
 ### 0.12.2
 

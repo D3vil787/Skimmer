@@ -207,7 +207,8 @@ sealed class FolderSession : IDisposable
     public static FolderSession Open(string path, int sortMode, bool desc, CancellationToken ct)
     {
         var folders = ListFolders(path, ct);
-        var files = ListFiles(path, ct);
+        // An unavailable share must not look like a successful empty scan.
+        var files = ListFiles(path, ct, strict: true);
         var compare = Order(sortMode, desc);
         for (int i = 1; i < files.Length; i++)
         {
@@ -226,7 +227,7 @@ sealed class FolderSession : IDisposable
         try
         {
             if (compact) StoreManager.TryCompact(store, files);
-            int missing = store.CountMissing(files);
+            int missing = store.Writable ? store.CountMissing(files) : 0;
             ct.ThrowIfCancellationRequested();
             return new FolderSession(path, folders, files, store, missing);
         }
@@ -349,14 +350,15 @@ sealed class FolderSession : IDisposable
 
     int NextBackground()
     {
-        if (bgFinished || ViewerActive) return -1;
-        while (true)
+        while (!bgFinished && !ViewerActive && !cts.IsCancellationRequested)
         {
+            if (!Store.Writable) { bgFinished = true; break; }
             int i = Interlocked.Increment(ref bgCursor);
             if (i >= Files.Length) { bgFinished = true; return -1; }
             var f = Files[i];
             if (!Store.Has(f.Name, f.Mtime, f.Size)) return i;
         }
+        return -1;
     }
 
     void Process(int i, bool visible)
@@ -521,11 +523,33 @@ sealed class FolderSession : IDisposable
     void Shutdown()
     {
         try { wake.Release(Math.Max(1, workers?.Length ?? 1)); } catch { }
+        long deadline = Environment.TickCount64 + 3000;
         if (workers != null)
-            foreach (var t in workers) { try { t.Join(3000); } catch { } }
-        try { Store.Flush(); } catch { }
+        {
+            foreach (var t in workers)
+            {
+                if (t == null || !t.IsAlive || t.Join((int)Math.Max(0, deadline - Environment.TickCount64))) continue;
+                // A codec or disconnected share can block beyond cancellation.
+                // Never close the store under that worker or lose its last bitmap.
+                _ = Task.Run(() =>
+                {
+                    foreach (var worker in workers)
+                        if (worker?.IsAlive == true) worker.Join();
+                    ReleaseResources();
+                });
+                return;
+            }
+        }
+        ReleaseResources();
+    }
+
+    void ReleaseResources()
+    {
+        Store.Flush(); // a refreshed session can still hold another reference
         StoreManager.Release(Store);
         while (ready.TryDequeue(out var r)) r.Bmp?.Dispose();
+        wake.Dispose();
+        cts.Dispose();
     }
 }
 

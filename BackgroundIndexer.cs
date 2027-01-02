@@ -189,11 +189,12 @@ sealed class BackgroundIndexer
         var store = StoreManager.Acquire(dir);
         try
         {
+            if (!store.Writable) { running.Failed++; return; }
             StoreManager.TryCompact(store, files);
 
             foreach (var f in files)
             {
-                if (Interrupted) break;
+                if (Interrupted || !store.Writable) break;
                 WaitWhileUserBusy();
                 if (Interrupted) break;
                 if (store.Has(f.Name, f.Mtime, f.Size)) continue;

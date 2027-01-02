@@ -192,7 +192,7 @@ sealed class SettingsForm : Form, IThemeAware
             poll.Start();
             RefreshSummary();
         };
-        Disposed += (_, _) => poll.Dispose();
+        Disposed += (_, _) => { poll.Dispose(); tips.Dispose(); };
 
         var live = Section(content, Lang.Get("set.live"));
         chkAppend.Text = Lang.Get("set.live.append");

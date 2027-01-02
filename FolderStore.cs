@@ -28,6 +28,19 @@ sealed class FolderStore : IDisposable
     readonly string idxPath, datPath;
 
     SafeFileHandle dat;
+    SafeFileHandle lease;
+
+    // Held across both renames during compaction, including the interval
+    // when neither cache file is open. Windows releases it on process exit.
+    internal static SafeFileHandle TryLease(string dir, string key)
+    {
+        try
+        {
+            return File.OpenHandle(Path.Combine(dir, key + ".lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
     FileStream idx;
     BinaryWriter bw;
     long datEnd;
@@ -36,6 +49,8 @@ sealed class FolderStore : IDisposable
     int unflushed;
 
     public string FolderPath { get; }
+    volatile bool writable;
+    public bool Writable => writable;
     internal int Count => map.Count;
     public int RefCount;   // guarded by StoreManager
 
@@ -50,12 +65,12 @@ sealed class FolderStore : IDisposable
     internal FolderStore(string folder, string cacheDir)
     {
         FolderPath = folder;
-        Directory.CreateDirectory(cacheDir);
         string key = KeyFor(folder);
         idxPath = Path.Combine(cacheDir, key + ".idx");
         datPath = Path.Combine(cacheDir, key + ".dat");
         LoadOrCreate();
-        try { File.SetLastWriteTimeUtc(idxPath, DateTime.UtcNow); } catch { }   // "used just now" marker for the cleaner
+        if (Writable)
+            try { File.SetLastWriteTimeUtc(idxPath, DateTime.UtcNow); } catch { }   // last use
     }
 
     // Inspect without touching last-use time or creating/truncating any files.
@@ -79,28 +94,56 @@ sealed class FolderStore : IDisposable
         records = 0;
         idxLen = 0;
 
-        dat = File.OpenHandle(datPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-        datEnd = RandomAccess.GetLength(dat);
-
-        bool ok = false;
-        long good = 0;
-        if (File.Exists(idxPath))
+        writable = false;
+        try
         {
-            try { (ok, good) = ReadIndex(); } catch { ok = false; }
+            Directory.CreateDirectory(Path.GetDirectoryName(datPath));
+            lease ??= TryLease(Path.GetDirectoryName(datPath), Path.GetFileNameWithoutExtension(datPath))
+                ?? throw new IOException("Cache is busy.");
+            // Only one process may assign append offsets for a folder. Other
+            // instances can still browse, decoding visible misses on demand.
+            dat = File.OpenHandle(datPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            datEnd = RandomAccess.GetLength(dat);
+            bool ok;
+            try { (ok, idxLen) = ReadIndex(); }
+            catch (Exception ex) when (ex is FileNotFoundException or EndOfStreamException or FormatException or InvalidDataException)
+            {
+                ok = false;
+            }
+            if (!ok)
+            {
+                map.Clear();
+                records = 0;
+                RandomAccess.SetLength(dat, 0);
+                datEnd = idxLen = 0;
+            }
+            writable = true;
         }
-
-        if (!ok)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Unreadable or missing index: start from scratch.
+            // Access errors are not evidence of corruption. Never truncate
+            // thumbnails when an index is temporarily locked or offline.
+            dat?.Dispose();
+            dat = null;
+            lease?.Dispose();
+            lease = null;
             map.Clear();
             records = 0;
-            RandomAccess.SetLength(dat, 0);
-            datEnd = 0;
-            idxLen = 0;
-        }
-        else
-        {
-            idxLen = good;
+            try
+            {
+                // Pin the index until its matching data handle is open. A later
+                // compaction can then replace both files without disrupting us.
+                using var snapshot = File.OpenHandle(idxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                dat = File.OpenHandle(datPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                datEnd = RandomAccess.GetLength(dat);
+                ReadIndex();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or FormatException)
+            {
+                dat?.Dispose();
+                dat = null;
+                map.Clear();
+            }
         }
     }
 
@@ -109,7 +152,8 @@ sealed class FolderStore : IDisposable
         using var fs = new FileStream(idxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
         using var br = new BinaryReader(fs, Encoding.UTF8);
         if (fs.Length < 8 || br.ReadInt32() != Magic) return (false, 0);
-        br.ReadString(); // folder path (informational)
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(br.ReadString()),
+            Path.TrimEndingDirectorySeparator(FolderPath), StringComparison.OrdinalIgnoreCase)) return (false, 0);
         long good = fs.Position;
         while (fs.Position < fs.Length)
         {
@@ -122,11 +166,11 @@ sealed class FolderStore : IDisposable
                 int len = br.ReadInt32();
                 good = fs.Position;
                 records++;
-                if (off < 0 || len < 0 || off > datEnd - len) continue;   // data file was truncated
+                if (off < 0 || len < 0 || len > 4 * 1024 * 1024 || off > datEnd - len) continue;
                 if (len == 0) { map.Remove(name); continue; } // legacy decode failure: retry
                 map[name] = new CacheEntry { Mtime = m, Size = s, Offset = off, Length = len };
             }
-            catch (EndOfStreamException) { break; }
+            catch (Exception ex) when (ex is EndOfStreamException or FormatException or InvalidDataException) { break; }
         }
         return (true, good);
     }
@@ -177,8 +221,11 @@ sealed class FolderStore : IDisposable
             }
         }
         var buf = new byte[e.Length];
-        int n = RandomAccess.Read(dat, buf, e.Offset);
-        if (n != e.Length) { data = null; return false; }
+        try
+        {
+            if (RandomAccess.Read(dat, buf, e.Offset) != e.Length) { data = null; return false; }
+        }
+        catch (IOException) { data = null; return false; }
         data = buf;
         return true;
     }
@@ -194,23 +241,29 @@ sealed class FolderStore : IDisposable
         if (data.Length == 0) return false;
         lock (gate)
         {
+            if (!Writable) return false;
             if (map.TryGetValue(name, out var old) && old.Mtime == mtime && old.Size == size) return false;
-            EnsureWriter();
-            long off = datEnd;
-            if (data.Length > 0)
+            try
             {
+                EnsureWriter();
+                long off = datEnd;
                 RandomAccess.Write(dat, data, off);
                 datEnd += data.Length;
+                bw.Write(name);
+                bw.Write(mtime);
+                bw.Write(size);
+                bw.Write(off);
+                bw.Write(data.Length);
+                records++;
+                if (++unflushed >= 64) FlushLocked();
+                map[name] = new CacheEntry { Mtime = mtime, Size = size, Offset = off, Length = data.Length };
+                return true;
             }
-            bw.Write(name);
-            bw.Write(mtime);
-            bw.Write(size);
-            bw.Write(off);
-            bw.Write(data.Length);
-            records++;
-            if (++unflushed >= 64) FlushLocked();
-            map[name] = new CacheEntry { Mtime = mtime, Size = size, Offset = off, Length = data.Length };
-            return true;
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                writable = false;
+                throw;
+            }
         }
     }
 
@@ -221,7 +274,7 @@ sealed class FolderStore : IDisposable
 
     void FlushLocked()
     {
-        try { bw?.Flush(); idx?.Flush(); } catch { }
+        try { bw?.Flush(); idx?.Flush(); } catch (IOException) { writable = false; }
         unflushed = 0;
     }
 
@@ -233,7 +286,7 @@ sealed class FolderStore : IDisposable
     {
         lock (gate)
         {
-            if (records < 200) return;
+            if (!Writable || records < 200) return;
             int liveCount = 0;
             foreach (var file in files) if (map.ContainsKey(file.Name)) liveCount++;
             int garbage = records - liveCount;
@@ -328,10 +381,13 @@ sealed class FolderStore : IDisposable
     {
         lock (gate)
         {
-            FlushLocked();
-            bw?.Dispose(); bw = null;
-            idx?.Dispose(); idx = null;
+            writable = false;
+            try { bw?.Dispose(); } catch (IOException) { }
+            bw = null;
+            try { idx?.Dispose(); } catch (IOException) { }
+            idx = null;
             dat?.Dispose(); dat = null;
+            lease?.Dispose(); lease = null;
         }
     }
 }
@@ -471,6 +527,8 @@ static class CacheCleaner
                 if (orphanDat || ext == ".tmp")
                     StoreManager.Exclusive(Path.GetFileName(p)[..16], () =>
                     {
+                        using var lease = FolderStore.TryLease(dir, Path.GetFileName(p)[..16]);
+                        if (lease == null) return;
                         if (ext == ".tmp" || !File.Exists(Path.ChangeExtension(p, ".idx")))
                             TryDeleteFile(new FileInfo(p), ref count, ref freed);
                     });
@@ -490,6 +548,8 @@ static class CacheCleaner
         bool done = false;
         StoreManager.Exclusive(idx.Name[..16], () =>
         {
+            using var lease = FolderStore.TryLease(idx.DirectoryName, idx.Name[..16]);
+            if (lease == null) return;
             if (File.GetLastWriteTimeUtc(idx.FullName) != idx.LastWriteTimeUtc) return;
             done = TryDeleteFile(dat, ref removed, ref bytes) && TryDeleteFile(idx, ref removed, ref bytes);
         });

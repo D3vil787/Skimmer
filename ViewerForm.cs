@@ -453,6 +453,7 @@ sealed partial class ViewerForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if ((keyData & Keys.KeyCode) == Keys.Delete && (FileOperation || ShellOps.IgnoreDelete(msg))) return true;
         if (quick && keyData == Keys.Space && retracting) { SetRetracting(false); return true; }
         if (quick && keyData is not (Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Escape)) return true;
         if (keyData is Keys.M or (Keys.Shift | Keys.M) or Keys.F2 or (Keys.Control | Keys.G)
