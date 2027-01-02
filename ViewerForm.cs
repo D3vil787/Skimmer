@@ -55,7 +55,6 @@ sealed partial class ViewerForm : Form
     public ViewerForm(FolderSession session, int startIndex, Screen onScreen, bool quick = false)
     {
         this.quick = quick;
-        animation.Tick += (_, _) => AdvanceFrame();
         if (quick) Opacity = 0;
         this.session = session;
         screen = onScreen.Bounds;
@@ -353,11 +352,17 @@ sealed partial class ViewerForm : Form
     {
         var g = e.Graphics;
         g.Clear(ViewerColors.Back);
+        PaintPhoto(g);
+    }
 
+    bool PaintPhoto(Graphics g)
+    {
         int ow = 0, oh = 0;
         bool shown = false;
 
-        var scaled = full ?? cache.GetValueOrDefault(index);
+        // Resample the screen copy during motion. Uploading a freshly decoded
+        // camera original mid-flight would block presentation for several frames.
+        var scaled = animating && !useOriginal ? cache.GetValueOrDefault(index) ?? full : full ?? cache.GetValueOrDefault(index);
         if (zoom > 0 && scaled != null)
         {
             var bmp = scaled.Bmp;
@@ -383,6 +388,7 @@ sealed partial class ViewerForm : Form
             shown = true;
         }
 
+        if (g == null) return shown;
         if (!shown && failed.Contains(index))
         {
             TextRenderer.DrawText(g, Lang.Get("viewer.error"), UiTheme.Subtitle, ClientRectangle, ViewerColors.Muted,
@@ -390,6 +396,7 @@ sealed partial class ViewerForm : Form
         }
 
         if (overlay && (!quick || reveal == 1)) DrawOverlay(g, ow, oh);
+        return shown;
     }
 
     void DrawFit(Graphics g, Bitmap bmp)
@@ -401,7 +408,7 @@ sealed partial class ViewerForm : Form
             Math.Abs(k - 1f) < 0.02f);
     }
 
-    void DrawOverlay(Graphics g, int ow, int oh)
+    string OverlayText(int ow, int oh)
     {
         var f = session.Files[index];
         string dims = ow > 0 ? $"   {ow}×{oh}" : "";
@@ -410,7 +417,25 @@ sealed partial class ViewerForm : Form
         string text = $"{pos} / {total}   {f.Name}{dims}   {Fmt.Size(f.Size)}   {Fmt.Date(f.Modified)}";
         if (zoom > 0) text += $"   {zoom * 100:0}%";
         if (NewCount > 0) text += "   " + Lang.Format("status.new", NewCount);
+        return text;
+    }
 
+    Bitmap MotionOverlay()
+    {
+        var image = full ?? cache.GetValueOrDefault(index);
+        string text = OverlayText(image?.OrigW ?? 0, image?.OrigH ?? 0);
+        var font = UiTheme.Default;
+        var bar = new Bitmap(ClientSize.Width, font.Height + 14, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bar);
+        g.Clear(ViewerColors.InfoBar);
+        using var brush = new SolidBrush(ViewerColors.InfoText);
+        g.DrawString(text, font, brush, 14, 7, StringFormat.GenericTypographic);
+        return bar;
+    }
+
+    void DrawOverlay(Graphics g, int ow, int oh)
+    {
+        string text = OverlayText(ow, oh);
         var font = UiTheme.Default;
         var size = TextRenderer.MeasureText(g, text, font);
         var bar = new Rectangle(0, ClientSize.Height - size.Height - 14, ClientSize.Width, size.Height + 14);
@@ -545,8 +570,27 @@ sealed partial class ViewerForm : Form
         if (!closing && !File.Exists(path)) RefreshRequested?.Invoke();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
+
     protected override void WndProc(ref Message m)
     {
+        // Present directly to the HWND during motion, bypassing the full-size
+        // WinForms software back buffer. PrintWindow still uses OnPaint.
+        if (m.Msg == 0x000F && animating && gpu != null && !closing)
+        {
+            try
+            {
+                if (PaintPhoto(null) && ValidateRect(m.HWnd, IntPtr.Zero)) return;
+            }
+            catch (Exception)
+            {
+                // Device lost, unsupported texture size or a remote session.
+                gpu.Dispose();
+                gpu = null;
+                software = true;
+            }
+        }
         if (ShellContextMenu.HandleMenuMessage(ref m)) return;
         base.WndProc(ref m);
     }
@@ -587,7 +631,6 @@ sealed partial class ViewerForm : Form
         if (disposing)
         {
             closing = true;
-            animation.Dispose();
             foreach (var li in cache.Values) li.Bmp.Dispose();
             cache.Clear();
             DisposePreview();
